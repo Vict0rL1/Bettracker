@@ -43,8 +43,11 @@ import { useBetSync } from './data/useBetSync'
 import { useMoves } from './data/useMoves'
 import { migration008, migration009, useRowSync } from './data/useRowSync'
 import { budgetsTable, cardsTable, expensesTable } from './data/expenses'
-import { CARDS_SPEC } from './data/expenseSpecs'
+import { CARDS_SPEC, EXPENSES_SPEC } from './data/expenseSpecs'
 import { loadExpenseLast, rememberPayCurrency, saveExpenseLast } from './data/expenseLast'
+import { useMigration010 } from './data/migration010'
+import { loadLater, putOff } from './data/repeatLater'
+import { dueRepeats, type DueRepeat } from './lib/repeat'
 import type { ExtractOutcome } from './data/extract'
 import { dayDraftId, loadDayDraft, loadQuickDraft, saveDayDraft, saveQuickDraft, type QuickDraft } from './data/drafts'
 import {
@@ -96,7 +99,7 @@ import { useTheme } from './lib/theme'
 import { addMonths, currentMonth, humanDate, todayStr, type MonthKey } from './lib/dates'
 import { effectiveUnit } from './lib/validate'
 import { PlusIcon } from './components/icons'
-import { toCategory } from './lib/categories'
+import { categoryKey, toCategory } from './lib/categories'
 import { currencyFormat } from './lib/currency'
 import { downloadExpensesCsv } from './lib/expenseCsv'
 import { cardDeleteMode, type ExpenseDraft } from './lib/expenseForm'
@@ -115,6 +118,8 @@ const ExpenseSettings = lazy(() => import('./components/expenses/ExpenseSettings
 
 /** The expense sheet: adding (by hand or with its Scan receipt; a draft handed back from Expense settings), or editing one. */
 type ExpenseSheetState = { kind: 'add'; draft?: ExpenseDraft; preferCardId?: string; /** Opened at its scan stage (a ?add=scan link). */ scan?: boolean } | { kind: 'edit'; id: string }
+/** This month's occurrence of a repeating expense, added from "Repeats this month": its template, on the day it is due. */
+type RepeatSheetState = { kind: 'repeat'; templateId: string; date: string }
 
 const kindOf = (amount: number): 'deposit' | 'withdrawal' => (amount > 0 ? 'deposit' : 'withdrawal')
 
@@ -182,7 +187,7 @@ export default function App() {
     saveView(v)
     setRevisit(true)
   }, [])
-  const [expenseSheet, setExpenseSheet] = useState<ExpenseSheetState | null>(null)
+  const [expenseSheet, setExpenseSheet] = useState<ExpenseSheetState | RepeatSheetState | null>(null)
   const [expenseSettings, setExpenseSettings] = useState<ExpenseSettingsSection | null>(null)
   // The draft of an add sheet handed over to "Add card" (memory only, never storage), and the card added meanwhile.
   const resumeRef = useRef<{ draft: ExpenseDraft; addedCardId: string | null } | null>(null)
@@ -278,6 +283,9 @@ export default function App() {
   const { has008, needs008 } = migration008(rowQueues)
   // 009 (an expense paid in another currency) is known missing only from an expense write refused for its columns.
   const needs009 = migration009(expenses, needs008)
+  // 010 (expenses that repeat every month) is asked for once the expenses table has answered; until it is seen, nothing
+  // of a series is sent or shown (data/migration010.ts).
+  const { has010, needs010 } = useMigration010(activeUserId, Boolean(session), expenses.tableReady)
   // One badge for every queue. A settings change, a deposit or an expense is
   // a queued change too: the badge says what holds it back (or that it is on
   // its way) even when no bet is queued. An empty queue has no say.
@@ -691,6 +699,60 @@ export default function App() {
     },
     [expenses, done, savedNote, showError, t]
   )
+
+  // ---- Expenses that repeat every month (migration 010) ----
+
+  // The templates put off with "Not now" this month, on this device.
+  const repeatToday = todayStr()
+  const repeatMonth = repeatToday.slice(0, 7)
+  const [laterIds, setLaterIds] = useState<string[]>([])
+  useEffect(() => {
+    setLaterIds(activeUserId ? loadLater(activeUserId, repeatMonth) : [])
+  }, [activeUserId, repeatMonth])
+  // What is due this month: only with 010 seen and the list loaded (a template not yet loaded is not "not due").
+  const repeatsDue = useMemo(
+    () => (has010 && expenses.loaded ? dueRepeats(expenses.rows, repeatToday).filter((d) => !laterIds.includes(d.template.id)) : []),
+    [has010, expenses.loaded, expenses.rows, laterIds, repeatToday]
+  )
+
+  /** The template's own flag: a series stopped, or started again. */
+  const setTemplateRepeats = useCallback(
+    (template: Expense, repeats: boolean): Promise<boolean> => expenses.update(template.id, { ...EXPENSES_SPEC.toInput(template), repeats, repeatOf: null }),
+    [expenses]
+  )
+
+  const handleStopRepeat = useCallback(
+    async (template: Expense): Promise<void> => {
+      try {
+        const name = template.merchant.trim() || t(categoryKey(template.category))
+        done(await setTemplateRepeats(template, false), savedNote(t('toast.repeatStopped', { name })), () => setTemplateRepeats(template, true))
+      } catch (err) {
+        showError(err)
+      }
+    },
+    [setTemplateRepeats, done, savedNote, showError, t]
+  )
+
+  // From the expense sheet, along with what it saved (its own toast says so).
+  const handleSheetRepeats = useCallback(
+    async (template: Expense, repeats: boolean): Promise<void> => {
+      try {
+        await setTemplateRepeats(template, repeats)
+      } catch (err) {
+        showError(err)
+      }
+    },
+    [setTemplateRepeats, showError]
+  )
+
+  const handleLaterRepeat = useCallback(
+    (template: Expense): void => {
+      if (activeUserId) setLaterIds(putOff(activeUserId, repeatMonth, template.id))
+    },
+    [activeUserId, repeatMonth]
+  )
+
+  const handleAddRepeat = useCallback((d: DueRepeat): void => setExpenseSheet({ kind: 'repeat', templateId: d.template.id, date: d.date }), [])
 
   const handleSaveCard = useCallback(
     async (input: ExpenseCardInput, id?: string): Promise<void> => {
@@ -1355,6 +1417,7 @@ export default function App() {
         ? 'loading'
         : null
   const editingExpense = expenseSheet?.kind === 'edit' ? (expenses.rows.find((e) => e.id === expenseSheet.id) ?? null) : null
+  const repeatTemplate = expenseSheet?.kind === 'repeat' ? (expenses.rows.find((e) => e.id === expenseSheet.templateId) ?? null) : null
   const closeExpenseSettings = (): void => {
     setExpenseSettings(null)
     // Back to the sheet the card was added from, with what was typed and the new card chosen.
@@ -1533,6 +1596,10 @@ export default function App() {
                 onDelete={(e) => void handleDeleteExpense(e)}
                 onManage={setExpenseSettings}
                 onExport={handleExportExpenses}
+                repeatsDue={repeatsDue}
+                onAddRepeat={handleAddRepeat}
+                onLaterRepeat={handleLaterRepeat}
+                onStopRepeat={(e) => void handleStopRepeat(e)}
               />
             </Suspense>
           </MoneyContext.Provider>
@@ -1685,7 +1752,7 @@ export default function App() {
             <Suspense fallback={null}>
               <ExpenseSheet
                 // A new sheet for each thing it opens on: fresh boxes, fresh stage.
-                key={expenseSheet.kind === 'edit' ? `edit|${expenseSheet.id}` : 'add'}
+                key={expenseSheet.kind === 'edit' ? `edit|${expenseSheet.id}` : expenseSheet.kind === 'repeat' ? `repeat|${expenseSheet.templateId}` : 'add'}
                 editing={editingExpense}
                 draft={expenseSheet.kind === 'add' ? (expenseSheet.draft ?? null) : null}
                 preferCardId={expenseSheet.kind === 'add' ? (expenseSheet.preferCardId ?? null) : null}
@@ -1708,6 +1775,10 @@ export default function App() {
                   setExpenseSettings('cards')
                 }}
                 onClose={() => setExpenseSheet(null)}
+                repeatsOn={has010}
+                needs010={needs010}
+                occurrenceOf={expenseSheet.kind === 'repeat' && repeatTemplate ? { template: repeatTemplate, date: expenseSheet.date } : null}
+                onSetRepeats={handleSheetRepeats}
               />
             </Suspense>
           </MoneyContext.Provider>

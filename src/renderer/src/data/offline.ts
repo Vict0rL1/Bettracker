@@ -158,6 +158,10 @@ export const rowKeys = (userId: string, name: RowTableName) => ({
 })
 /** The card and category the expense sheet last used on this device (see data/expenseLast.ts). */
 export const expenseLastKey = (userId: string): string => `bettracker:expense-last:${userId}`
+/** This database was seen to have migration 010 (see data/migration010.ts). */
+export const db010Key = (userId: string): string => `bettracker:db010:${userId}`
+/** The repeating expenses put off with "Not now" this month on this device (see data/repeatLater.ts). */
+export const repeatLaterKey = (userId: string): string => `bettracker:repeat-later:${userId}`
 /** Settings edits on their way into the queue, one list per window (see useSettings). */
 export const settingsJournalPrefix = (userId: string): string => `bettracker:settings-journal:${userId}:`
 
@@ -489,6 +493,8 @@ export function clearUserData(userId: string): void {
       localStorage.removeItem(confirmedKey(userId, name))
     }
     localStorage.removeItem(expenseLastKey(userId))
+    localStorage.removeItem(db010Key(userId))
+    localStorage.removeItem(repeatLaterKey(userId))
     const journals: string[] = []
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)

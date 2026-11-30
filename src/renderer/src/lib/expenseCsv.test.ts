@@ -16,6 +16,8 @@ const exp = (over: Partial<Expense> & { id: string; date: string; amount: number
   category: 'other',
   note: '',
   source: 'manual',
+  repeats: false,
+  repeatOf: null,
   createdAt: `${over.date}T10:00:00Z`,
   updatedAt: `${over.date}T10:00:00Z`,
   ...over

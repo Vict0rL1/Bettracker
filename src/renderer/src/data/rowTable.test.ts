@@ -70,7 +70,7 @@ const FIXTURES: Fixture[] = [
     columns: { date: '2026-11-17', amount: 4.5, original_amount: null, original_currency: null, fx_rate: null, card_id: CARD, merchant: 'Café Central', category: 'coffee', note: '', source: 'ai' },
     row: (over = {}) => ({ id: 'r1', user_id: 'user-1', date: '2026-11-17', amount: '4.50', card_id: CARD, merchant: 'Café Central', category: 'coffee', note: null, source: 'ai', created_at: 'C', updated_at: STAMP, ...over }),
     app: (over = {}) =>
-      ({ id: 'r1', date: '2026-11-17', amount: 4.5, originalAmount: null, originalCurrency: null, fxRate: null, cardId: CARD, merchant: 'Café Central', category: 'coffee', note: '', source: 'ai', createdAt: 'C', updatedAt: STAMP, ...over }) as RowBase
+      ({ id: 'r1', date: '2026-11-17', amount: 4.5, originalAmount: null, originalCurrency: null, fxRate: null, cardId: CARD, merchant: 'Café Central', category: 'coffee', note: '', source: 'ai', repeats: false, repeatOf: null, createdAt: 'C', updatedAt: STAMP, ...over }) as RowBase
   },
   {
     table: cardsTable as unknown as RowTable<RowBase, unknown>,
@@ -421,6 +421,81 @@ describe('expenses paid in another currency (migration 009)', () => {
   it('refuses a bad original before any request', async () => {
     await expect(expensesTable.add({ ...usd, fxRate: 0 }, 'r1', STAMP)).rejects.toBeInstanceOf(InputError)
     await expect(expensesTable.add({ ...usd, originalCurrency: null }, 'r1', STAMP)).rejects.toBeInstanceOf(InputError)
+    expect(calls('insert')).toHaveLength(0)
+  })
+})
+
+describe('expenses that repeat every month (migration 010)', () => {
+  const TEMPLATE = 'e0e0e0e0-0000-4000-8000-000000000001'
+  const netflix = { date: '2026-11-15', amount: 15.99, merchant: 'Netflix', category: 'subscriptions' }
+  const row = (over: Record<string, unknown> = {}) => ({
+    id: 'r1',
+    user_id: 'user-1',
+    date: '2026-11-15',
+    amount: '15.99',
+    original_amount: null,
+    original_currency: null,
+    fx_rate: null,
+    card_id: null,
+    merchant: 'Netflix',
+    category: 'subscriptions',
+    note: '',
+    source: 'manual',
+    repeats: false,
+    repeat_of: null,
+    created_at: 'C',
+    updated_at: STAMP,
+    ...over
+  })
+
+  it('names neither column when the input has neither: an app that has not seen 010 writes as before', async () => {
+    state.replies = [{ data: [row()], error: null }]
+    await expensesTable.add(netflix, 'r1', STAMP)
+    const sent = call('insert')?.args[0] as Record<string, unknown>
+    expect('repeats' in sent || 'repeat_of' in sent).toBe(false)
+    state.calls = []
+    state.replies = [{ data: row(), error: null }]
+    await expensesTable.update('r1', netflix, NEW)
+    const edit = call('update')?.args[0] as Record<string, unknown>
+    expect('repeats' in edit || 'repeat_of' in edit).toBe(false)
+  })
+
+  it('sends a template’s flag and an occurrence’s template, and reads them back', async () => {
+    state.replies = [{ data: [row({ repeats: true })], error: null }]
+    const template = await expensesTable.add({ ...netflix, repeats: true, repeatOf: null }, 'r1', STAMP)
+    expect(call('insert')?.args[0]).toMatchObject({ repeats: true, repeat_of: null })
+    expect(template).toMatchObject({ repeats: true, repeatOf: null })
+    state.calls = []
+    state.replies = [{ data: [row({ id: 'r2', repeat_of: TEMPLATE })], error: null }]
+    const occurrence = await expensesTable.add({ ...netflix, repeats: false, repeatOf: TEMPLATE.toUpperCase() }, 'r2', STAMP)
+    expect(call('insert')?.args[0]).toMatchObject({ repeats: false, repeat_of: TEMPLATE })
+    expect(occurrence).toMatchObject({ repeats: false, repeatOf: TEMPLATE })
+  })
+
+  it('stops a series with an edit of the flag, under the conflict rule, leaving repeat_of alone', async () => {
+    state.replies = [{ data: row({ repeats: false }), error: null }]
+    await expensesTable.update('r1', { ...netflix, repeats: false }, NEW)
+    const edit = call('update')?.args[0] as Record<string, unknown>
+    expect(edit).toMatchObject({ repeats: false, updated_at: NEW })
+    expect('repeat_of' in edit).toBe(false)
+    expect(calls('lte').map((c) => c.args)).toEqual([['updated_at', NEW]])
+  })
+
+  it('reads a row from a database without 010 (no such keys) as a plain expense', async () => {
+    const { repeats: _r, repeat_of: _o, ...before010 } = row()
+    state.replies = [{ data: [before010], error: null, count: 1 }]
+    expect(await expensesTable.fetchAll()).toEqual([expect.objectContaining({ amount: 15.99, repeats: false, repeatOf: null })])
+  })
+
+  it('a write that names them and still meets a database without 010 waits as "behind", never dropped', async () => {
+    state.replies = [{ data: null, error: { message: "Could not find the 'repeats' column of 'expenses' in the schema cache", code: 'PGRST204' }, status: 400 }]
+    await expect(expensesTable.add({ ...netflix, repeats: true }, 'r1', STAMP)).rejects.toBeInstanceOf(MigrationNeededError)
+  })
+
+  it('refuses a flag that is no boolean, an occurrence of no id, or a template that is an occurrence too, before any request', async () => {
+    await expect(expensesTable.add({ ...netflix, repeats: 'yes' as unknown as boolean }, 'r1', STAMP)).rejects.toBeInstanceOf(InputError)
+    await expect(expensesTable.add({ ...netflix, repeatOf: 'Netflix' }, 'r1', STAMP)).rejects.toBeInstanceOf(InputError)
+    await expect(expensesTable.add({ ...netflix, repeats: true, repeatOf: TEMPLATE }, 'r1', STAMP)).rejects.toBeInstanceOf(InputError)
     expect(calls('insert')).toHaveLength(0)
   })
 })

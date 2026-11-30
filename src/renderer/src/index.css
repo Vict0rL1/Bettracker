@@ -5360,6 +5360,124 @@ tr.is-pending td:first-child {
   margin-top: 8px;
 }
 
+/* "Repeats this month": one quiet card above the month's figures, a line per
+   expense that comes back now ("Netflix · $15.99 · Nov 15") and its three
+   actions as words. Neutral inks: none of it is money spent yet. It fades in
+   once, when something is due; nothing moves after. */
+.repeat-due {
+  padding: 12px 16px 6px;
+  animation: fade-in var(--dur-sm) var(--ease-out);
+}
+
+.repeat-due-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.repeat-due-title > svg {
+  flex: none;
+  color: var(--text-3);
+}
+
+.repeat-due-list {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.repeat-due-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  min-width: 0;
+  padding: 4px 0;
+}
+
+.repeat-due-row + .repeat-due-row {
+  border-top: 1px solid var(--divider);
+}
+
+.repeat-due-what {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  min-width: 0;
+  font-size: var(--fs-md);
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.repeat-due-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.repeat-due-amount,
+.repeat-due-date {
+  flex: none;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.repeat-due-amount::before,
+.repeat-due-date::before {
+  content: '·';
+  content: '·' / '';
+  margin: 0 6px;
+  color: var(--text-3);
+}
+
+.repeat-due-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin: 0 -8px 0 auto;
+}
+
+/* Words, as Show all is: no chrome until hovered. Add, the one that does
+   something, in full ink. */
+.repeat-due-btn {
+  position: relative;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-hover) var(--ease-out),
+    color var(--dur-hover) var(--ease-out);
+}
+
+.repeat-due-btn.repeat-add {
+  color: var(--text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .repeat-due-btn:hover {
+    color: var(--text);
+    background: var(--tint-2);
+  }
+}
+
+.repeat-due-btn:active {
+  background: var(--tint-3);
+  transition-duration: var(--dur-press);
+}
+
 /* The month's figures: one strip like the bets' key numbers. */
 .hero.spend-strip {
   gap: 0;
@@ -6010,6 +6128,18 @@ tr.is-pending td:first-child {
   margin: 0 6px;
 }
 
+/* A template that repeats every month, or an occurrence of one: a small
+   glyph after the merchant in the quiet ink (its words are for a screen
+   reader). Nothing else in the row changes. */
+.exp-repeat {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  margin-left: 6px;
+  color: var(--text-3);
+  vertical-align: -1px;
+}
+
 .exp-table :is(.exp-cat, .exp-col-card) {
   max-width: 180px;
   overflow: hidden;
@@ -6421,6 +6551,23 @@ tr.is-pending td:first-child {
 .exp-form-actions .hint,
 .exp-currency-note {
   margin: 0;
+}
+
+/* "Repeats every month": one line before the actions; under an occurrence's,
+   a hint that it is the series' (aligned with the label's words). */
+.exp-repeat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.exp-repeat-field .hint,
+.hint.exp-repeat-needs {
+  margin: 0;
+}
+
+.exp-repeat-series {
+  padding-left: 24px;
 }
 
 /* Delete in the edit sheet, like a history card's: red words, a tint while it asks. */
@@ -7115,6 +7262,32 @@ tr.is-pending td:first-child {
   /* From inside the chip's 1px border. */
   .exp-active-chip::before {
     inset: -9px -5px;
+  }
+
+  /* "Repeats this month": what is due on its line, the three words under it,
+     each 44px to the touch. The sheet's box: a 44px line. */
+  .repeat-due-actions {
+    flex-basis: 100%;
+    margin: 0 -8px;
+  }
+
+  .repeat-due-btn {
+    min-width: 44px;
+    height: 36px;
+  }
+
+  .repeat-due-btn::before {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
+  }
+
+  .exp-repeat-check {
+    min-height: 44px;
+  }
+
+  .exp-repeat-series {
+    padding-left: 28px;
   }
 
   .exp-paycard-seg {

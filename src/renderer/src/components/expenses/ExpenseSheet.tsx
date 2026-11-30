@@ -26,6 +26,7 @@ import { fxView, settledFx, type FxStored } from '../../lib/expenseFx'
 import { buildReview, type ReviewRow } from '../../lib/expenseReview'
 import { useLang } from '../../lib/i18n'
 import { useMoney } from '../../lib/money'
+import { repeatDraft } from '../../lib/repeat'
 import type { PreparedImage } from '../../lib/scanImageDom'
 import { merchantLast, merchantSuggestions } from '../../lib/spend'
 import FieldError, { describedBy } from '../FieldError'
@@ -68,6 +69,14 @@ export interface ExpenseSheetProps {
   /** Hand the draft over to Expense settings to add a card; the sheet comes back with it. */
   onManageCards: (draft: ExpenseDraft) => void
   onClose: () => void
+  /** The database has migration 010: "Repeats every month" shows. Without it nothing of a series is ever sent. */
+  repeatsOn?: boolean
+  /** It was asked and lacks 010: a quiet line says so where the box would be. */
+  needs010?: boolean
+  /** Adding this month's occurrence of a repeating expense: its template, and the day it is due (the boxes start from it). */
+  occurrenceOf?: { template: Expense; date: string } | null
+  /** Start or stop a series: the template's own flag (an occurrence's box sets its template's). */
+  onSetRepeats?: (template: Expense, repeats: boolean) => Promise<void>
 }
 
 type Stage = 'form' | 'scan' | 'review'
@@ -115,18 +124,23 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
   // The form first, its Scan receipt (or an image pasted or dropped) moving on to the scan; a new one opened for
   // scanning (startAt) starts there.
   const [stage, setStage] = useState<Stage>(() => (p.startAt === 'scan' && !editing ? 'scan' : 'form'))
-  // Back from "Add card": what was typed, with the card added chosen.
+  // This month's occurrence of a repeating expense being added, kept as the sheet opened: its template going away
+  // meanwhile leaves it an occurrence of that template (only its box goes, see below).
+  const [occurrence] = useState(() => p.occurrenceOf ?? null)
+  // Back from "Add card": what was typed, with the card added chosen. An occurrence: its template's boxes on its day.
   const [d, setD] = useState<ExpenseDraft>(() =>
     p.draft
       ? resumedDraft(p.draft, cards, p.preferCardId)
       : editing
         ? draftOf(editing, main)
-        : initialDraft({ today, last: p.last, cards, currency: main, preferCardId: p.preferCardId ?? undefined })
+        : occurrence
+          ? repeatDraft(occurrence.template, occurrence.date, main, cards)
+          : initialDraft({ today, last: p.last, cards, currency: main, preferCardId: p.preferCardId ?? undefined })
   )
   const set = (patch: Partial<ExpenseDraft>): void => setD((x) => ({ ...x, ...patch }))
   // The category and the card follow the merchant typed until the user sets them. Only in an expense started here: one
-  // being edited keeps what it was saved with, and a draft back from "Add card" keeps what it came back with.
-  const [free, setFree] = useState<FollowFree>(() => ({ category: !editing && !p.draft, card: !editing && !p.draft }))
+  // being edited keeps what it was saved with, and a draft back from "Add card" (or a template's) keeps what it came with.
+  const [free, setFree] = useState<FollowFree>(() => ({ category: !editing && !p.draft && !occurrence, card: !editing && !p.draft && !occurrence }))
   const [base] = useState(() => ({ category: d.category, cardId: d.cardId }))
   // Which of the two now hold what the merchant was last filed under (said under the merchant box).
   const [adopted, setAdopted] = useState<FollowFree>({ category: false, card: false })
@@ -145,6 +159,14 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
     setD((x) => followMerchant(x, merchant, o).draft)
     setAdopted(followMerchant(d, merchant, o).adopted)
   }
+  // Repeats every month (migration 010). An occurrence (one being edited, or this month's being added) belongs to a
+  // series: its box is the template's flag, and changing it starts or stops the series. A template gone (deleted)
+  // takes the box with it. The first expense of a series, or any other, has its own.
+  const repeatsOn = p.repeatsOn === true
+  const seriesId = editing ? editing.repeatOf : (occurrence?.template.id ?? null)
+  const template = seriesId === null ? null : (p.existing.find((e) => e.id === seriesId) ?? null)
+  const repeatBox = repeatsOn && (seriesId === null || template !== null)
+  const [repeats, setRepeats] = useState(() => (template ? template.repeats : (editing?.repeats ?? false)))
   const [shown, setShown] = useState<ReadonlySet<Field>>(new Set())
   const [refusal, setRefusal] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -299,9 +321,13 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
     setBusy(true)
     setRefusal(null)
     try {
-      const input = draftToInput(d, editing?.source ?? 'manual', main, fx)
+      const typed = draftToInput(d, editing?.source ?? 'manual', main, fx)
+      // 010's two only once the database is known to have them: an occurrence names its template, anything else says
+      // whether it repeats.
+      const input: ExpenseInput = !repeatsOn ? typed : seriesId !== null ? { ...typed, repeats: false, repeatOf: seriesId } : { ...typed, repeats, repeatOf: null }
       if (editing) await p.onUpdate(editing.id, input)
       else await p.onAdd(input)
+      if (repeatBox && template && template.repeats !== repeats) await p.onSetRepeats?.(template, repeats)
       p.onClose()
     } catch (err) {
       setRefusal(refusalText(err, t))
@@ -575,6 +601,27 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
         </span>
         <input type="text" className="exp-note" maxLength={500} value={d.note} onChange={(e) => set({ note: e.target.value })} />
       </label>
+
+      {repeatBox && (
+        <div className="exp-repeat-field">
+          <label className="check-line exp-repeat-check">
+            <input
+              type="checkbox"
+              className="exp-repeats"
+              checked={repeats}
+              aria-describedby={seriesId !== null ? `${fieldId}-series` : undefined}
+              onChange={(e) => setRepeats(e.target.checked)}
+            />
+            {t('exp.repeats')}
+          </label>
+          {seriesId !== null && (
+            <p className="hint exp-repeat-series" id={`${fieldId}-series`}>
+              {t('exp.repeatsSeries')}
+            </p>
+          )}
+        </div>
+      )}
+      {!repeatsOn && p.needs010 && <p className="hint exp-repeat-needs">{t('exp.repeatsNeeds010')}</p>}
 
       {refusal && (
         <p className="form-error" role="alert">
