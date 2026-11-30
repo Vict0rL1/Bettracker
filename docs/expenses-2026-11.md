@@ -1103,9 +1103,9 @@ test falla mientras difieran.
   corra, la casilla «Se repite cada mes» no sale.
 - **Meses de una serie que no se añadieron**: solo se ofrece el mes en curso,
   a propósito (rellenar hacia atrás sería otra decisión).
-- **«Añadir tarjeta» desde la hoja de una repetición** (solo sale sin
-  ninguna tarjeta activa): la hoja vuelve como un gasto nuevo normal, sin el
-  enlace a su plantilla.
+- **Dos dispositivos añadiendo la misma repetición a la vez** (los dos sin
+  conexión): cada uno guardaría la suya y habría dos. Muy poco probable con
+  «Añadir» confirmado a mano; un id fijo por plantilla y mes lo evitaría.
 - **Monedas sin tasa publicada** (COP, ARS, CLP, PEN…): hoy se escribe la
   tasa o el importe a mano. Otra fuente de tasas sería otra decisión (clave,
   coste, privacidad).

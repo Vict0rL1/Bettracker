@@ -312,3 +312,137 @@ test('in Spanish on a 320px phone: the card and its three words, each a finger t
   expect(check?.height ?? 0).toBeGreaterThanOrEqual(44)
   expect(await sideways('.expense-modal')).toEqual([])
 })
+
+/** "Add card" from the sheet, a card named `name` added in Expense settings, and back to the sheet. */
+async function addCardFromSheet(page: Page, name: string): Promise<void> {
+  const sheet = page.locator('.expense-modal')
+  await sheet.locator('.exp-add-card').click()
+  await expect(sheet).toHaveCount(0)
+  const settings = page.locator('.expense-settings-modal')
+  await settings.locator('.paycard-name-input').fill(name)
+  await settings.locator('.paycard-add').click()
+  await expect(settings.locator('.paycard-row', { hasText: name })).toHaveCount(1)
+  await settings.locator('.expset-done').click()
+  await expect(settings).toHaveCount(0)
+  await expect(sheet).toBeVisible()
+}
+
+test('"Add card" on the way keeps what the sheet was: an occurrence stays linked (no second add), a ticked box stays ticked, an edit stays an edit', async ({ page }) => {
+  // No active card, so each sheet offers "Add card". Netflix (October, no card) is due in November.
+  await page.clock.setFixedTime(on('2026-11-16'))
+  const plain = '20000000-0000-4000-8000-0000000000aa'
+  await boot(page, {
+    backend: 'live',
+    view: 'expenses',
+    cards: [],
+    expenses: [netflix({ cardId: null }), expense({ id: plain, date: '2026-11-02', amount: 7.25, merchant: 'Kiosk', category: 'food' })],
+    budgets: [],
+    settings: {}
+  })
+
+  // This month's Netflix, from the card: a card added on the way, and back it is still Netflix's occurrence.
+  await page.locator('.repeat-due .repeat-add').first().click()
+  const sheet = page.locator('.expense-modal')
+  await expect(sheet.locator('.exp-merchant')).toHaveValue('Netflix')
+  await addCardFromSheet(page, 'Visa')
+  await expect(sheet.locator('.exp-merchant')).toHaveValue('Netflix')
+  await expect(sheet.locator('.exp-date')).toHaveValue('2026-11-15')
+  await expect(sheet.locator('.exp-repeat-series')).toBeVisible()
+  // No reading from an occurrence: it would add plain rows, and the month would stay due.
+  await expect(sheet.locator('.exp-scan-btn')).toHaveCount(0)
+  await sheet.locator('.exp-save').click()
+  await expect(sheet).toHaveCount(0)
+  await expect.poll(async () => (await server(page)).filter((r) => r.merchant === 'Netflix').map((r) => [r.date, r.repeat_of]).sort()).toEqual([
+    ['2026-10-15', null],
+    ['2026-11-15', NETFLIX]
+  ])
+  // Done for November: nothing left to add twice.
+  await expect(page.locator('.repeat-due')).toHaveCount(0)
+})
+
+test('"Add card" on the way: a new expense keeps its ticked box, and an edit comes back as the same edit (no duplicate)', async ({ page }) => {
+  await page.clock.setFixedTime(on('2026-11-16'))
+  const plain = '20000000-0000-4000-8000-0000000000ab'
+  await boot(page, {
+    backend: 'live',
+    view: 'expenses',
+    cards: [],
+    expenses: [expense({ id: plain, date: '2026-11-02', amount: 7.25, merchant: 'Kiosk', category: 'food' })],
+    budgets: [],
+    settings: {}
+  })
+
+  // A new one, ticked to repeat before the card is added: still ticked after, and saved as a template.
+  let sheet = await openSheet(page)
+  await sheet.locator('.exp-amount').fill('9.99')
+  await sheet.locator('.exp-merchant').fill('Spotify')
+  await sheet.locator('.exp-repeat-check').click()
+  await addCardFromSheet(page, 'Visa')
+  sheet = page.locator('.expense-modal')
+  await expect(sheet.locator('.exp-repeats')).toBeChecked()
+  await sheet.locator('.exp-save').click()
+  await expect(sheet).toHaveCount(0)
+  await expect.poll(async () => (await server(page)).find((r) => r.merchant === 'Spotify')?.repeats).toBe(true)
+
+  // An edit of Kiosk, with every card archived first so the sheet offers "Add card" again: it comes back as that edit.
+  const settings = page.locator('.expense-settings-modal')
+  await page.locator('.menu-btn').click()
+  await page.locator('.expense-settings-btn').click()
+  const visa = settings.locator('.paycard-row', { hasText: 'Visa' })
+  await visa.locator('.paycard-delete').click()
+  await visa.locator('.paycard-delete').click()
+  await settings.locator('.expset-done').click()
+  await expect(settings).toHaveCount(0)
+  await page.locator('.exp-row', { hasText: 'Kiosk' }).locator('.exp-edit').click()
+  sheet = page.locator('.expense-modal')
+  await sheet.locator('.exp-amount').fill('8.00')
+  await addCardFromSheet(page, 'Mastercard')
+  await expect(sheet.locator('.exp-amount')).toHaveValue('8.00')
+  await expect(sheet.locator('.exp-sheet-delete')).toBeVisible()
+  await sheet.locator('.exp-save').click()
+  await expect(sheet).toHaveCount(0)
+  await expect.poll(async () => (await server(page)).filter((r) => r.merchant === 'Kiosk').map((r) => r.amount)).toEqual([8])
+})
+
+test('saving an occurrence without touching its box leaves the series as it is now: a Stop made meanwhile is not undone', async ({ page }) => {
+  await page.clock.setFixedTime(on('2026-11-16'))
+  const occ = '20000000-0000-4000-8000-0000000000ac'
+  await boot(page, {
+    backend: 'live',
+    view: 'expenses',
+    cards: [cardA],
+    expenses: [netflix(), expense({ id: occ, date: '2026-11-15', amount: 15.99, cardId: CARD_A, merchant: 'Netflix', category: 'subscriptions', repeatOf: NETFLIX })],
+    budgets: [],
+    settings: {}
+  })
+  // November's Netflix opened (its box: the series, ticked)...
+  await page.locator('.exp-row', { hasText: 'Netflix' }).filter({ hasText: '15.99' }).first().locator('.exp-edit').click()
+  const sheet = page.locator('.expense-modal')
+  await expect(sheet.locator('.exp-repeats')).toBeChecked()
+  // ...then the series is stopped elsewhere while it is open (another device, as the list now holds it).
+  await page.evaluate((id) => {
+    const rows = JSON.parse(localStorage.getItem('e2e:expenses') ?? '[]') as Record<string, unknown>[]
+    const t = rows.find((r) => r.id === id)
+    if (t) {
+      t.repeats = false
+      // Stamped before now (the page's clock is fixed), so a write from this device would win: none must be made.
+      t.updated_at = new Date(Date.now() - 3_600_000).toISOString()
+    }
+    localStorage.setItem('e2e:expenses', JSON.stringify(rows))
+  }, NETFLIX)
+  // The app reads again (as on coming back to it) and its copy now has the series stopped.
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  const cached = (): Promise<unknown> =>
+    page.evaluate((id) => {
+      const key = Object.keys(localStorage).find((k) => /^bettracker:expenses:/.test(k))
+      const rows = JSON.parse((key && localStorage.getItem(key)) || '[]') as { id: string; repeats?: boolean }[]
+      return rows.find((r) => r.id === id)?.repeats
+    }, NETFLIX)
+  await expect.poll(cached).toBe(false)
+  await sheet.locator('.exp-amount').fill('16.49')
+  await sheet.locator('.exp-save').click()
+  await expect(sheet).toHaveCount(0)
+  // The amount changed; the template's flag was not written back to "repeats".
+  await expect.poll(async () => (await server(page)).find((r) => r.id === occ)?.amount).toBe(16.49)
+  expect((await server(page)).find((r) => r.id === NETFLIX)?.repeats).toBe(false)
+})

@@ -251,7 +251,7 @@ npm ci
 npm test            # 1766 tests unitarios en 66 archivos (vitest)
 npm run typecheck   # web + escritorio + e2e
 npm run build       # PWA en dist/
-npm run test:e2e    # 343 comprobaciones Playwright, sin backend (puertos 4183, 4182 y 4181)
+npm run test:e2e    # 348 comprobaciones Playwright, sin backend (puertos 4183, 4182 y 4181)
 bash supabase/tests/run.sh   # migraciones y schema.sql contra un Postgres real
 npm run check:rates # el servicio de tasas de cambio DE VERDAD (necesita internet; no está en el CI principal)
 # La Edge Function de la lectura con IA (opcional; npx descarga Deno):
@@ -338,6 +338,35 @@ recibo» de la hoja) y `openExpenseSettings` (menú ☰ → Ajustes de gastos). 
 Playwright llegara a `localhost`; en CI no.
 
 ## Qué cambió, por fases
+
+### Revisión de las cinco mejoras (noviembre 2026)
+
+Una revisión independiente del código de «Cuatro mejoras pequeñas» y «Gastos
+que se repiten» encontró tres errores, corregidos con una e2e cada uno que
+falla con el código anterior:
+
+- **«Añadir tarjeta» a mitad de la hoja perdía lo que era** (medio). La hoja
+  volvía siempre como un gasto nuevo: la repetición de este mes perdía su
+  plantilla (el mes seguía pendiente y se podía añadir dos veces), la casilla
+  «Se repite cada mes» volvía sin marcar, y una edición volvía como un gasto
+  nuevo, que al guardar duplicaba el gasto (esto último ya pasaba antes de la
+  010). Ahora `App.tsx` guarda la hoja entera (`resumeRef.sheet`: alta,
+  edición o repetición), lo escrito y la casilla (`RepeatBox`), y la hoja
+  vuelve igual. Además, una repetición no ofrece escanear (la lectura añade
+  filas sueltas, sin plantilla), ni con el botón ni pegando o soltando una
+  imagen; y «Se repiten este mes» espera también a las tarjetas.
+- **Guardar una repetición sin tocar su casilla reactivaba la serie** (bajo):
+  si otro dispositivo la paraba con la hoja abierta, al guardar se volvía a
+  escribir «se repite». Ahora la casilla solo se escribe si el usuario la
+  cambió (`repeatsTouched`); en una plantilla, sin tocarla se guarda lo que
+  tiene ahora.
+- **«Poner un stake por defecto» salía donde no sirve** (bajo): con solo
+  jugadas de casino, apuestas pendientes o apuestas gratis en el rango. Ahora
+  solo sale si en el rango hay alguna apuesta deportiva resuelta sin stake
+  (`stakeMissing`, calculado en `App.tsx` sobre el rango).
+
+Pruebas: tres e2e nuevas en `expenses-repeat.spec.ts` y dos en
+`hero.spec.ts`.
 
 ### Cuatro mejoras pequeñas (noviembre 2026)
 
@@ -1603,7 +1632,7 @@ src/renderer/src/components/expenses/
   ExpenseList, ExpenseSheet, ScanPanel, ScanReview, ExpenseSettings, CardsEditor,
   BudgetEditor, CurrencyPicker, useDialog, useRates (las tasas que pide una hoja o una revisión), fxText,
   CategoryIcon (los once iconos de categoría), RepeatsDue («Se repiten este mes»)
-e2e/*.spec.ts                       343 comprobaciones (mobile.spec.ts: el móvil;
+e2e/*.spec.ts                       348 comprobaciones (mobile.spec.ts: el móvil;
                                     setup.spec.ts y login.spec.ts: el .env y el inicio de sesión;
                                     resilience.spec.ts: pestañas, almacenamiento, fallos del servidor,
                                     importación cortada, lecturas tardías, paginación, ajustes en vuelo;

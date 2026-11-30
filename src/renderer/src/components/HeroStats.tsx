@@ -50,6 +50,8 @@ interface HeroProps {
   defaultStake?: number | null
   /** Opens Settings at the default-stake box. */
   onSetDefaultStake?: () => void
+  /** Whether a settled sports bet in the range has no stake: only then does a default stake help the ROI. */
+  stakeMissing?: boolean
 }
 
 const tone = (n: number): string => (n > 0 ? 'win' : n < 0 ? 'loss' : 'flat')
@@ -186,7 +188,7 @@ export function KeyStats({ lifetime, rangeName, hasBets, bankroll, offline, open
 }
 
 /** The month (navigable on its own) and ROI over the range. */
-export default function HeroStats({ bets, lifetime, rangeName, ym, onPrev, onNext, onResetMonth, defaultStake, onSetDefaultStake }: HeroProps) {
+export default function HeroStats({ bets, lifetime, rangeName, ym, onPrev, onNext, onResetMonth, defaultStake, onSetDefaultStake, stakeMissing = false }: HeroProps) {
   const { t, tn } = useLang()
   const money = useMoney()
   const month = useMemo(() => summarize(forMonth(bets, ym)), [bets, ym])
@@ -223,9 +225,11 @@ export default function HeroStats({ bets, lifetime, rangeName, ym, onPrev, onNex
         ? t('hero.noBetsRange')
         : t('hero.roiNone')
 
-  // "—" because no settled bet has a stake: where that leads. With no default stake, a way to set one; with one, what
-  // new bets will get (in dollars, as the box it is typed in). Nothing until the settings have loaded.
-  const noStakes = roi === null && bets.length > 0 && !(lifetime.bets === 0 && rangeName !== null)
+  // "—" because the settled sports bets in the range have no stake: where that leads. With no default stake, a way to
+  // set one; with one, what new bets will get (in dollars, as the box it is typed in). Not for a range of casino plays
+  // alone, of pending bets or of free bets: a default stake would change nothing there. Nothing until the settings
+  // have loaded.
+  const noStakes = roi === null && stakeMissing
   const stakeTip =
     !noStakes || defaultStake === undefined ? null : defaultStake === null ? (
       onSetDefaultStake && (
