@@ -28,6 +28,9 @@ from (values
           'expenses, cards, budgets and the expense currency'),
   ('009_expense_original_currency', (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'expenses'
                      and column_name in ('original_amount', 'original_currency', 'fx_rate')) = 3,
-          'expenses.original_amount, original_currency, fx_rate (an expense paid in another currency)')
+          'expenses.original_amount, original_currency, fx_rate (an expense paid in another currency)'),
+  ('010_recurring_expenses', (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'expenses'
+                     and column_name in ('repeats', 'repeat_of')) = 2,
+          'expenses.repeats, repeat_of (expenses that repeat every month)')
 ) as m(migration, applied, adds)
 order by m.migration;

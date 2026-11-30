@@ -48,6 +48,8 @@ const saved = (over: Partial<Expense> & { id: string }): Expense => ({
   category: 'groceries',
   note: '',
   source: 'manual',
+  repeats: false,
+  repeatOf: null,
   createdAt: '2026-11-17T10:00:00Z',
   updatedAt: '2026-11-17T10:00:00Z',
   ...over

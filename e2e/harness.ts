@@ -186,7 +186,9 @@ export function move(over: Partial<SeedMove> & { id: string; date: string; amoun
 /**
  * An expense as the app caches it (camelCase): + spent, − a refund, in the
  * user's expense currency. One paid in another currency also has what was
- * paid, its code and the rate (migration 009), all three.
+ * paid, its code and the rate (migration 009), all three. One that repeats
+ * every month (migration 010) is a template (`repeats`) or an occurrence of
+ * one (`repeatOf`).
  */
 export interface SeedExpense {
   id: string
@@ -200,6 +202,8 @@ export interface SeedExpense {
   category: string
   note: string
   source: 'manual' | 'ai'
+  repeats?: boolean
+  repeatOf?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -362,9 +366,11 @@ export interface BootOptions {
    * 'behind-008': signed in, against a database that has 004, 005 and 007 but is missing 008 (and so 009).
    * 'behind-009': signed in, against a database that has everything up to 008 but is missing 009
    *   (the expenses have no original_amount, original_currency or fx_rate).
+   * 'behind-010': signed in, against a database that has everything up to 009 but is missing 010
+   *   (the expenses have no repeats or repeat_of).
    * 'live': signed in, against an up-to-date database (the fake server).
    */
-  backend?: 'none' | 'behind' | 'behind-005' | 'behind-008' | 'behind-009' | 'live'
+  backend?: 'none' | 'behind' | 'behind-005' | 'behind-008' | 'behind-009' | 'behind-010' | 'live'
   /**
    * The exchange-rate service (see FxOptions). Unset: a request to it fails
    * the test. `true`: it answers FX_RATES. setFx changes it later.
@@ -400,7 +406,7 @@ const toSettingsRow = (s: Record<string, unknown>, has008: boolean) => ({
   updated_at: '2026-01-01T00:00:00.000Z'
 })
 
-/** A seed expense as the row PostgREST returns (snake_case; numerics as strings). The fake leaves 009's three out of what it answers while 009 is missing. */
+/** A seed expense as the row PostgREST returns (snake_case; numerics as strings). The fake leaves 009's three (010's two) out of what it answers while 009 (010) is missing. */
 const toExpenseRow = (e: SeedExpense) => ({
   id: e.id,
   user_id: USER.id,
@@ -414,6 +420,9 @@ const toExpenseRow = (e: SeedExpense) => ({
   category: e.category,
   note: e.note,
   source: e.source,
+  // The fake leaves these out of what it answers while 010 is missing.
+  repeats: e.repeats ?? false,
+  repeat_of: e.repeatOf ?? null,
   created_at: e.createdAt,
   updated_at: e.updatedAt
 })
@@ -455,12 +464,13 @@ export async function install(context: BrowserContext, opts: BootOptions = {}): 
   const entries = opts.entries ?? SEED
   const backend = opts.backend ?? 'none'
   const has004 = backend !== 'none' && backend !== 'behind'
-  const migrated005 = backend === 'live' || backend === 'behind-008' || backend === 'behind-009'
+  const migrated005 = backend === 'live' || backend === 'behind-008' || backend === 'behind-009' || backend === 'behind-010'
   const migrated007 = migrated005 && opts.migrated007 !== false
   // 008 can't run without 007 (its tables use 007's triggers).
-  const migrated008 = (backend === 'live' || backend === 'behind-009') && opts.migrated007 !== false
-  // 009 comes with 008 unless a test asks for the database in between.
-  const migrated009 = migrated008 && backend === 'live'
+  const migrated008 = (backend === 'live' || backend === 'behind-009' || backend === 'behind-010') && opts.migrated007 !== false
+  // 009 comes with 008 unless a test asks for the database in between; 010 likewise.
+  const migrated009 = migrated008 && (backend === 'live' || backend === 'behind-010')
+  const migrated010 = migrated008 && backend === 'live'
   // A device that has loaded the moves has loaded the expenses too, unless a test says otherwise.
   const cached = <T>(v: T[] | null | undefined): T[] | null => (v === undefined ? (opts.moves !== undefined ? [] : null) : v)
   const server =
@@ -473,6 +483,7 @@ export async function install(context: BrowserContext, opts: BootOptions = {}): 
           migrated007,
           migrated008,
           migrated009,
+          migrated010,
           latencyMs: opts.latencyMs ?? 0,
           // A migrated server holds the settings the device has cached.
           settingsRow: has004 && opts.settings ? toSettingsRow(opts.settings, migrated008) : null,
@@ -514,6 +525,7 @@ export async function install(context: BrowserContext, opts: BootOptions = {}): 
         if (server.migrated007) localStorage.setItem('e2e:migrated-007', '1')
         if (server.migrated008) localStorage.setItem('e2e:migrated-008', '1')
         if (server.migrated009) localStorage.setItem('e2e:migrated-009', '1')
+        if (server.migrated010) localStorage.setItem('e2e:migrated-010', '1')
         localStorage.setItem('e2e:latency', String(server.latencyMs))
         if (server.settingsRow) localStorage.setItem('e2e:settings', JSON.stringify(server.settingsRow))
         if (server.ai) {

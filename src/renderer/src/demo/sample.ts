@@ -139,6 +139,11 @@ interface Line {
   note?: NoteKey
   /** Read from a picture by AI. */
   ai?: true
+  /**
+   * Repeats every month (migration 010). Last month: the template. This month: the occurrence of last month's line
+   * with the same merchant, already added.
+   */
+  monthly?: true
 }
 
 /**
@@ -147,9 +152,9 @@ interface Line {
  * limit), so both show whatever day the sample is loaded on.
  */
 const THIS_MONTH: readonly Line[] = [
-  { day: 1, merchant: 'Netflix', category: 'subscriptions', amount: 20.99, card: 'visa' },
-  { day: 1, merchant: 'Spotify', category: 'subscriptions', amount: 12.69, card: 'visa' },
-  { day: 1, merchant: 'Dropbox', category: 'subscriptions', amount: 11.99, card: 'visa', usd: 1.4034 },
+  { day: 1, merchant: 'Netflix', category: 'subscriptions', amount: 20.99, card: 'visa', monthly: true },
+  { day: 1, merchant: 'Spotify', category: 'subscriptions', amount: 12.69, card: 'visa', monthly: true },
+  { day: 1, merchant: 'Dropbox', category: 'subscriptions', amount: 11.99, card: 'visa', usd: 1.4034, monthly: true },
   { day: 1, merchant: 'Ticketmaster', category: 'entertainment', amount: 124.5, card: 'visa', note: 'concert' },
   { day: 2, merchant: 'Tim Hortons', category: 'coffee', amount: 4.87, card: 'amex' },
   { day: 3, merchant: 'Metro', category: 'groceries', amount: 86.42, card: 'amex' },
@@ -179,13 +184,16 @@ const THIS_MONTH: readonly Line[] = [
   { day: 28, merchant: 'Tim Hortons', category: 'coffee', amount: 4.87, card: null }
 ]
 
-/** The month before, whole: the same bills, and a weekend in New York paid in US dollars. */
+/**
+ * The month before, whole: the same bills, and a weekend in New York paid in US dollars. Its subscriptions repeat
+ * every month; Disney+ hasn't been added this month yet, so "Repeats this month" offers it from the 1st on.
+ */
 const LAST_MONTH: readonly Line[] = [
-  { day: 1, merchant: 'Netflix', category: 'subscriptions', amount: 20.99, card: 'visa' },
-  { day: 1, merchant: 'Spotify', category: 'subscriptions', amount: 12.69, card: 'visa' },
-  { day: 1, merchant: 'Dropbox', category: 'subscriptions', amount: 11.99, card: 'visa', usd: 1.3895 },
+  { day: 1, merchant: 'Netflix', category: 'subscriptions', amount: 20.99, card: 'visa', monthly: true },
+  { day: 1, merchant: 'Spotify', category: 'subscriptions', amount: 12.69, card: 'visa', monthly: true },
+  { day: 1, merchant: 'Dropbox', category: 'subscriptions', amount: 11.99, card: 'visa', usd: 1.3895, monthly: true },
+  { day: 1, merchant: 'Disney+', category: 'subscriptions', amount: 11.99, card: 'visa', monthly: true },
   { day: 2, merchant: 'Metro', category: 'groceries', amount: 78.64, card: 'amex' },
-  { day: 3, merchant: 'Tim Hortons', category: 'coffee', amount: 4.87, card: 'amex' },
   { day: 4, merchant: 'Bell', category: 'home', amount: 68.99, card: 'visa', note: 'phone' },
   { day: 6, merchant: 'Uber', category: 'transport', amount: 16.45, card: 'visa' },
   { day: 7, merchant: 'Costco', category: 'groceries', amount: 152.08, card: 'visa' },
@@ -211,8 +219,11 @@ const LAST_MONTH: readonly Line[] = [
   { day: 28, merchant: 'Metro', category: 'groceries', amount: 88.9, card: 'amex' }
 ]
 
-/** The monthly budgets: the subscriptions end the month just under theirs, and the concert tickets alone are past the other. */
-const BUDGETS = { total: 1500, visa: 1000, subscriptions: 60, entertainment: 100 } as const
+/**
+ * The monthly budgets: the subscriptions end the month just under theirs, and the concert tickets alone are past the
+ * other. The month's total and the Visa's stay under 80 % to the month's last day, so only those two stand out.
+ */
+const BUDGETS = { total: 1600, visa: 1100, subscriptions: 60, entertainment: 100 } as const
 
 /**
  * The sample as of `now`: the same rows whenever it is made, with their dates
@@ -338,6 +349,8 @@ export function sampleData(now: Date, o: SampleOptions): SampleData {
       .map(({ line, i }) => {
         const date = toDateStr(ym.year, ym.month, line.day)
         const stamp = at(date, 8 * 60 + 30 + (i % 7) * 95)
+        // This month's occurrence names last month's template of the same merchant.
+        const template = name === 'last' ? -1 : LAST_MONTH.findIndex((l) => l.monthly && l.merchant === line.merchant)
         return {
           id: id(`expense|${name}|${i}`),
           user_id,
@@ -351,6 +364,8 @@ export function sampleData(now: Date, o: SampleOptions): SampleData {
           category: line.category,
           note: line.note ? NOTES[line.note][o.lang] : '',
           source: line.ai ? 'ai' : 'manual',
+          repeats: name === 'last' && line.monthly === true,
+          repeat_of: line.monthly && template >= 0 ? id(`expense|last|${template}`) : null,
           created_at: stamp,
           updated_at: stamp
         }

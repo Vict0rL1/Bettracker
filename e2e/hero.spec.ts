@@ -124,6 +124,95 @@ test.describe('the strip: P/L, bankroll, pending', () => {
     await expect(page.locator('.roi-card .stat-sub')).toHaveText('$0.00 on $200.00 staked · avg $50.00 · 4 bets')
   })
 
+  test('ROI "—" for want of stakes leads somewhere: "Set a default stake" opens Settings on that box; once set, the line says what new bets get', async ({ page }) => {
+    // The owner's case: settled bets, none with a stake.
+    const unstaked = [entry({ id: 'u1', date: '2026-08-01', amount: 40 }), entry({ id: 'u2', date: '2026-08-02', amount: -25 }), entry({ id: 'u3', date: '2026-08-03', amount: 0, status: 'pending' })]
+    await boot(page, { entries: unstaked, settings: {} })
+    const sub = page.locator('.roi-card .stat-sub')
+    await expect(page.locator('.roi-card .life-value')).toHaveText('—')
+    await expect(sub).toContainText('No staked results yet — ROI needs a settled bet with a stake')
+    const set = sub.getByRole('button', { name: 'Set a default stake' })
+    await expect(set).toBeVisible()
+    // The rest of the card as it was: the figure in the flat tone, no chip.
+    await expect(page.locator('.roi-card .life-value')).toHaveClass(/flat/)
+    await expect(page.locator('.roi-card .stat-chips .chip')).toHaveCount(0)
+
+    await set.click()
+    const dialog = page.locator('.settings-modal')
+    await expect(dialog).toBeVisible()
+    const box = dialog.locator('.settings-stake input')
+    await expect(box).toBeFocused()
+    await box.fill('25')
+    await box.press('Enter')
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(sub.locator('.roi-stake-set')).toHaveText('New bets get a $25.00 stake.')
+    await expect(sub.getByRole('button')).toHaveCount(0)
+    await expect(page.locator('.roi-card .life-value')).toHaveText('—')
+
+    // In Spanish.
+    await menu(page, '.lang-btn')
+    await expect(sub.locator('.roi-stake-set')).toHaveText('Las apuestas nuevas llevan $25.00 de stake.')
+    await page.keyboard.press('Escape')
+
+    // Settings opened another way opens as it always has: no box focused for it.
+    await menu(page, '.settings-btn')
+    await expect(page.locator('.settings-modal')).toBeVisible()
+    await expect(page.locator('.settings-modal .settings-stake input')).not.toBeFocused()
+  })
+
+  test('a default stake already set: the line says what new bets get, no button', async ({ page }) => {
+    await boot(page, { entries: [entry({ id: 'u1', date: '2026-08-01', amount: 40 })], settings: { defaultStake: 25 } })
+    await expect(page.locator('.roi-card .roi-stake-set')).toHaveText('New bets get a $25.00 stake.')
+    await expect(page.locator('.roi-card .stat-sub').getByRole('button')).toHaveCount(0)
+  })
+
+  const NO_TIP = '.roi-card .roi-stake-btn, .roi-card .roi-stake-set'
+
+  test('no ROI tip while there are staked results: the line as before', async ({ page }) => {
+    await boot(page, { settings: {} })
+    await expect(page.locator('.roi-card .stat-sub')).toHaveText('-$20.00 on $110.00 staked · avg $55.00 · 2 of 3 bets with a stake')
+    await expect(page.locator(NO_TIP)).toHaveCount(0)
+  })
+
+  test('no ROI tip with no bets at all (the first steps say it)', async ({ page }) => {
+    await boot(page, { entries: [], settings: {} })
+    await expect(page.locator('.roi-card .stat-sub')).toHaveText('Log a bet with its stake to see ROI')
+    await expect(page.locator(NO_TIP)).toHaveCount(0)
+  })
+
+  test('no ROI tip before the settings have loaded: never a button for a stake that may be set', async ({ page }) => {
+    // Offline, on a device that never loaded its settings.
+    await boot(page, { entries: [entry({ id: 'u1', date: '2026-08-01', amount: 40 })] })
+    await expect(page.locator('.roi-card .stat-sub')).toHaveText('No staked results yet — ROI needs a settled bet with a stake')
+    await expect(page.locator(NO_TIP)).toHaveCount(0)
+  })
+
+  test('the ROI tip in Spanish, and a finger tall on a phone without making its line taller', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.addInitScript(() => localStorage.setItem('bettracker:lang', 'es'))
+    await boot(page, { entries: [entry({ id: 'u1', date: '2026-08-01', amount: 40 })], settings: {} })
+    const set = page.locator('.roi-card .roi-stake-btn')
+    await expect(set).toHaveText('Poner un stake por defecto')
+    expect((await set.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+    // The tip adds one 16px line to the sub, not a 44px one.
+    const growth = await page.locator('.roi-card .stat-sub').evaluate((el) => {
+      const tip = el.querySelector('.roi-stake-btn') as HTMLElement
+      const br = tip.previousElementSibling as HTMLElement
+      const withTip = el.getBoundingClientRect().height
+      tip.style.display = 'none'
+      br.style.display = 'none'
+      const without = el.getBoundingClientRect().height
+      tip.style.display = ''
+      br.style.display = ''
+      return withTip - without
+    })
+    expect(growth).toBeLessThanOrEqual(17)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+    await set.click()
+    await expect(page.locator('.settings-modal .settings-stake input')).toBeFocused()
+  })
+
   test('one of each reads in the singular, in both languages', async ({ page }) => {
     const month = [
       entry({ id: 'l', date: otherDay, amount: -10, stake: 10 }),

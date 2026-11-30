@@ -2,18 +2,28 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as Reac
 import type { Bet, BetInput, BetStatus, Settings } from '../../../shared/types'
 import type { QuickDraft } from '../data/drafts'
 import { isFreeStake, moneyOf, oddsProblem, refusalText, resultProblem, stakeProblem, type Problem } from '../lib/betForm'
+import { loadCasinoMode, loadLastBalance, saveCasinoMode, saveLastBalance, type LastBalance } from '../data/casinoBalance'
 import {
   CASINO_GAMES,
+  CASINO_MODES,
   CASINO_SPORT,
+  balanceInput,
+  balanceNote,
+  balanceProblem,
+  balanceResult,
+  balanceValues,
   canonicalGame,
   casinoAmountProblem,
   casinoInput,
   casinoValues,
   wageredProblem,
+  type BalanceFields,
   type CasinoFields,
+  type CasinoMode,
   type QuickKind
 } from '../lib/casino'
-import { addDays, humanDate, todayStr } from '../lib/dates'
+import { addDays, humanDate, shortDate, todayStr } from '../lib/dates'
+import { fmtMoney } from '../lib/format'
 import { useLang } from '../lib/i18n'
 import { ODDS_PLACEHOLDER, oddsInputMode, parseOdds } from '../lib/odds'
 import { casinoDefaults, quickDefaults, quickKind } from '../lib/quick'
@@ -38,6 +48,10 @@ interface Props {
   /** Carry what is typed over to the full form for its date. */
   onMore: (draft: QuickDraft & { date: string }) => void
   onClose: () => void
+  /** Whose casino balances this device remembers (data/casinoBalance.ts); null: none. */
+  userId: string | null
+  /** The side to open on whatever was logged last (a link such as ?add=casino); unset: as usual. */
+  startKind?: QuickKind
 }
 
 const RESULTS: readonly BetStatus[] = ['won', 'lost', 'push', 'pending']
@@ -51,6 +65,9 @@ type ProfitWhy = 'noOdds' | 'freeBet' | 'roundsZero'
 const sameCasino = (a: CasinoFields | undefined, b: CasinoFields | undefined): boolean =>
   a === b || (a !== undefined && b !== undefined && a.game === b.game && a.amount === b.amount && a.site === b.site && a.wagered === b.wagered)
 
+const sameBalance = (a: BalanceFields | undefined, b: BalanceFields | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && a.before === b.before && a.now === b.now)
+
 /** Nothing typed on either side: which side is open is no draft on its own. */
 const sameDraft = (a: QuickDraft, b: QuickDraft): boolean =>
   a.date === b.date &&
@@ -60,7 +77,8 @@ const sameDraft = (a: QuickDraft, b: QuickDraft): boolean =>
   a.book === b.book &&
   a.betType === b.betType &&
   a.profit === b.profit &&
-  sameCasino(a.casino, b.casino)
+  sameCasino(a.casino, b.casino) &&
+  sameBalance(a.balance, b.balance)
 
 /** A game as the chips and the free box show it: one of the chips, or typed. */
 const gameBoxes = (game: string): { chip: string; other: string } => {
@@ -68,7 +86,19 @@ const gameBoxes = (game: string): { chip: string; other: string } => {
   return (CASINO_GAMES as readonly string[]).includes(g) ? { chip: g, other: '' } : { chip: '', other: game }
 }
 
-type Field = 'date' | 'stake' | 'odds' | 'profit' | 'amount' | 'wagered'
+type Field = 'date' | 'stake' | 'odds' | 'profit' | 'amount' | 'wagered' | 'before' | 'now'
+
+/** A balance as its box shows it: to the cent. */
+const balanceText = (last: LastBalance | null): string => (last ? last.balance.toFixed(2) : '')
+
+/** Where the arrows, Home and End move in a radio group of `n` (from `at`), or null for another key. */
+function radioStep(key: string, at: number, n: number): number | null {
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (at - 1 + n) % n
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (at + 1) % n
+  if (key === 'Home') return 0
+  if (key === 'End') return n - 1
+  return null
+}
 
 /**
  * The fast path: stake, odds, tap a result. Everything else is prefilled —
@@ -79,13 +109,16 @@ type Field = 'date' | 'stake' | 'odds' | 'profit' | 'amount' | 'wagered'
  *
  * Sports | Casino at the top switches to a casino play (lib/casino.ts): a
  * game, what it won or lost, and Won or Lost. The sheet opens on the kind of
- * the bet logged last, or on the side its draft was typed on.
+ * the bet logged last, or on the side its draft was typed on. Under the
+ * games, Result | Balance logs a play by the site's balance instead: before
+ * and now, the difference is the result (one Save), and "before" starts from
+ * the last "now" saved at that site on this device (data/casinoBalance.ts).
  *
  * The sheet closes only once the bet is accepted. A problem is said next to
  * its box, and a refused bet above the buttons, with everything typed kept;
  * closing it by accident keeps that too (see data/drafts.ts).
  */
-export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd, draft, onDraft, onMore, onClose }: Props) {
+export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd, draft, onDraft, onMore, onClose, userId, startKind }: Props) {
   const { t } = useLang()
   const defaults = quickDefaults(bets, settings)
   const casinoStart = casinoDefaults(bets)
@@ -94,6 +127,9 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
   // midnight keeps the day it showed).
   const [today] = useState(todayStr)
   const blankCasino: CasinoFields = { game: casinoStart.game, amount: '', site: casinoStart.site, wagered: '' }
+  // The last balance saved at a site here: what "Balance before" starts from.
+  const remembered = (at: string): LastBalance | null => (userId ? loadLastBalance(userId, at) : null)
+  const blankBalance: BalanceFields = { before: balanceText(remembered(casinoStart.site)), now: '' }
   const blank: QuickDraft = {
     date: today,
     stake: defaults.stake === null ? '' : String(defaults.stake),
@@ -102,14 +138,17 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
     book: defaults.book,
     betType: defaults.betType,
     profit: '',
-    casino: blankCasino
+    casino: blankCasino,
+    balance: blankBalance
   }
   // The defaults as the sheet opened: what counts as nothing typed.
   const blankRef = useRef(blank)
   const start = draft ?? blank
   // A draft from before casino plays has no casino side: the defaults.
   const startCasino = start.casino ?? blankCasino
-  const [kind, setKind] = useState<QuickKind>(() => (draft ? (draft.kind ?? 'sports') : quickKind(bets)))
+  const [kind, setKind] = useState<QuickKind>(() => startKind ?? (draft ? (draft.kind ?? 'sports') : quickKind(bets)))
+  // Result or Balance: the draft's, else this device's last choice.
+  const [mode, setMode] = useState<CasinoMode>(() => draft?.casinoMode ?? loadCasinoMode())
   const [date, setDate] = useState(start.date || today)
   const [stakeStr, setStakeStr] = useState(start.stake)
   const [oddsStr, setOddsStr] = useState(start.odds)
@@ -122,6 +161,8 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
   const [amountStr, setAmountStr] = useState(startCasino.amount)
   const [site, setSite] = useState(startCasino.site)
   const [wageredStr, setWageredStr] = useState(startCasino.wagered)
+  const [beforeStr, setBeforeStr] = useState((start.balance ?? blankBalance).before)
+  const [nowStr, setNowStr] = useState((start.balance ?? blankBalance).now)
   // The casino result tapped last: a loss is checked against what was wagered.
   const [tried, setTried] = useState<CasinoResult | null>(null)
   const [restored, setRestored] = useState(draft !== null)
@@ -137,7 +178,10 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
   const profitRef = useRef<HTMLInputElement>(null)
   const amountRef = useRef<HTMLInputElement>(null)
   const wageredRef = useRef<HTMLInputElement>(null)
+  const beforeRef = useRef<HTMLInputElement>(null)
+  const nowRef = useRef<HTMLInputElement>(null)
   const kindRefs = useRef(new Map<QuickKind, HTMLButtonElement>())
+  const modeRefs = useRef(new Map<CasinoMode, HTMLButtonElement>())
   const titleId = useId()
   const listId = useId()
   const noteId = useId()
@@ -151,8 +195,9 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
       if (e.key === 'Escape') closeRef.current()
     }
     window.addEventListener('keydown', onKey)
-    // The stake is the one thing worth checking before a tap; on a casino play, what it won or lost.
-    const first = kind === 'casino' ? amountRef.current : stakeRef.current
+    // The stake is the one thing worth checking before a tap; on a casino play, what it won or lost, or by balance
+    // the balance now (before, when nothing was remembered to start it from).
+    const first = kind !== 'casino' ? stakeRef.current : mode === 'result' ? amountRef.current : beforeStr === '' ? beforeRef.current : nowRef.current
     first?.focus()
     first?.select()
     return () => window.removeEventListener('keydown', onKey)
@@ -165,7 +210,8 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
 
   const game = gameOther.trim() !== '' ? gameOther : gameChip
   const casino: CasinoFields = { game, amount: amountStr, site, wagered: wageredStr }
-  const current: QuickDraft & { date: string } = { date, stake: stakeStr, odds: oddsStr, sport, book, betType, profit: profitStr, kind, casino }
+  const balance: BalanceFields = { before: beforeStr, now: nowStr }
+  const current: QuickDraft & { date: string } = { date, stake: stakeStr, odds: oddsStr, sport, book, betType, profit: profitStr, kind, casino, casinoMode: mode, balance }
   const onDraftRef = useRef(onDraft)
   onDraftRef.current = onDraft
   const draftText = JSON.stringify(current)
@@ -184,7 +230,9 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
     odds: oddsProblem(oddsStr, odds, settings.oddsFormat),
     profit: needProfit ? resultProblem(profitStr) : null,
     amount: casinoAmountProblem(casino, result),
-    wagered: wageredProblem(wageredStr)
+    wagered: wageredProblem(wageredStr),
+    before: balanceProblem(beforeStr),
+    now: balanceProblem(nowStr)
   })
   const problems = problemsFor(tried)
   const showing = (field: Field): Problem | null => (shown.has(field) ? problems[field] : null)
@@ -193,18 +241,20 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
   /** Every problem shown, focus on the first: false when there is one. */
   const check = (fields: Field[], found: Record<Field, Problem | null> = problems): boolean => {
     reveal(...fields)
-    const refs = { date: dateRef, stake: stakeRef, odds: oddsRef, profit: profitRef, amount: amountRef, wagered: wageredRef }
+    const refs = { date: dateRef, stake: stakeRef, odds: oddsRef, profit: profitRef, amount: amountRef, wagered: wageredRef, before: beforeRef, now: nowRef }
     const first = fields.find((f) => found[f] !== null)
     if (first) refs[first].current?.focus()
     return first === undefined
   }
 
-  const save = async (input: BetInput): Promise<void> => {
+  /** Log it; once accepted, `after` (what this device remembers of it), then the sheet closes. */
+  const save = async (input: BetInput, after?: () => void): Promise<void> => {
     if (busy) return
     setBusy(true)
     setRefusal(null)
     try {
       await onAdd(input)
+      after?.()
       onDraft(null)
       onClose()
     } catch (err) {
@@ -244,6 +294,17 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
     void save(casinoInput(date, casino, result))
   }
 
+  /** Save on the Balance side: the difference is the result, and this site's balance now is remembered here. */
+  const saveBalance = (): void => {
+    if (!check(['date', 'before', 'now'])) return
+    const v = balanceValues(balance)
+    if (v === null) return
+    const note = balanceNote(v.before, v.now, t('casino.balanceNote'))
+    void save(balanceInput(date, casino, balance, note), () => {
+      if (userId) saveLastBalance(userId, site, { balance: v.now, date })
+    })
+  }
+
   const pickKind = (next: QuickKind): void => {
     if (next === kind) return
     setKind(next)
@@ -252,16 +313,34 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
 
   /** The two sides are a radio group: the arrows, Home and End move and choose. */
   const onKindKey = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
-    const at = KINDS.indexOf(kind)
-    let to: number | null = null
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') to = (at - 1 + KINDS.length) % KINDS.length
-    else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') to = (at + 1) % KINDS.length
-    else if (e.key === 'Home') to = 0
-    else if (e.key === 'End') to = KINDS.length - 1
+    const to = radioStep(e.key, KINDS.indexOf(kind), KINDS.length)
     if (to === null) return
     e.preventDefault()
     pickKind(KINDS[to])
     kindRefs.current.get(KINDS[to])?.focus()
+  }
+
+  /** Result or Balance, remembered on this device. */
+  const pickMode = (next: CasinoMode): void => {
+    if (next === mode) return
+    setMode(next)
+    saveCasinoMode(next)
+    setRefusal(null)
+  }
+
+  /** Result | Balance is a radio group too, with the same keys. */
+  const onModeKey = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const to = radioStep(e.key, CASINO_MODES.indexOf(mode), CASINO_MODES.length)
+    if (to === null) return
+    e.preventDefault()
+    pickMode(CASINO_MODES[to])
+    modeRefs.current.get(CASINO_MODES[to])?.focus()
+  }
+
+  /** The site changed: "Balance before" follows it while it still holds what the last site remembered (or nothing). */
+  const changeSite = (next: string): void => {
+    if (beforeStr === balanceText(remembered(site))) setBeforeStr(balanceText(remembered(next)))
+    setSite(next)
   }
 
   const pickGame = (g: string): void => {
@@ -286,12 +365,14 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
     setAmountStr(c.amount)
     setSite(c.site)
     setWageredStr(c.wagered)
+    setBeforeStr((b.balance ?? blankBalance).before)
+    setNowStr('')
     setTried(null)
     setShown(new Set())
     setRefusal(null)
     setRestored(false)
     onDraft(null)
-    ;(kind === 'casino' ? amountRef : stakeRef).current?.focus()
+    ;(kind !== 'casino' ? stakeRef : mode === 'result' ? amountRef : (b.balance ?? blankBalance).before === '' ? beforeRef : nowRef).current?.focus()
   }
 
   /** The full form for the day: a casino play goes as the bet it would be (sport Casino, the game as its type). */
@@ -306,7 +387,28 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
 
   const yesterday = addDays(today, -1)
   const profitHint = needProfit === 'freeBet' ? t('quick.hintFreeBet') : needProfit === 'roundsZero' ? t('quick.hintRoundsZero') : t('quick.hintProfit')
-  const hintText = kind === 'casino' ? t('casino.hint') : needProfit ? profitHint : t('quick.hint')
+  const byBalance = kind === 'casino' && mode === 'balance'
+  const hintText = kind === 'casino' ? t(byBalance ? 'casino.balanceHint' : 'casino.hint') : needProfit ? profitHint : t('quick.hint')
+  // The site's last balance, said under "Balance before" while that box still holds it.
+  const last = remembered(site)
+  const lastShown = last !== null && beforeStr === balanceText(last) ? last : null
+  const result = balanceResult(balance)
+  const resultTone = result === null || result === 0 ? 'flat' : result > 0 ? 'win' : 'loss'
+
+  // The site box, the same on both casino sides (by balance, its last balance is what "before" starts from).
+  const siteField = (
+    <>
+      <label className="field quick-site">
+        <span className="field-label">{t('casino.site')}</span>
+        <input type="text" list={`${listId}-site`} maxLength={40} autoComplete="off" value={site} onChange={(e) => changeSite(e.target.value)} />
+      </label>
+      <datalist id={`${listId}-site`}>
+        {sites.map((v) => (
+          <option key={v} value={v} />
+        ))}
+      </datalist>
+    </>
+  )
 
   return (
     <div
@@ -431,66 +533,142 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
               </datalist>
             </div>
 
-            <label className="field quick-casino-amount">
-              <span className="field-label">{t('casino.amount')}</span>
-              <div className="amount-wrap">
-                <span className="amount-cur">$</span>
-                <input
-                  ref={amountRef}
-                  type="number"
-                  inputMode="decimal"
-                  min="0.01"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={amountStr}
-                  aria-invalid={showing('amount') !== null}
-                  aria-describedby={describedBy(showing('amount') && `${errId}-amount`, `${errId}-why`)}
-                  onChange={(e) => setAmountStr(e.target.value)}
-                />
-              </div>
-              <FieldError id={`${errId}-amount`} problem={showing('amount')} />
-            </label>
-
-            <div className="quick-casino-more">
-              <label className="field quick-site">
-                <span className="field-label">{t('casino.site')}</span>
-                <input type="text" list={`${listId}-site`} maxLength={40} autoComplete="off" value={site} onChange={(e) => setSite(e.target.value)} />
-              </label>
-              <label className="field quick-wagered">
-                <span className="field-label">
-                  {t('casino.wagered')} <span className="field-opt">{t('common.optional')}</span>
-                </span>
-                <div className="amount-wrap">
-                  <span className="amount-cur">$</span>
-                  <input
-                    ref={wageredRef}
-                    type="number"
-                    inputMode="decimal"
-                    min="0.01"
-                    step="0.01"
-                    placeholder="0.00"
-                    value={wageredStr}
-                    aria-invalid={showing('wagered') !== null}
-                    aria-describedby={describedBy(showing('wagered') && `${errId}-wagered`)}
-                    onChange={(e) => setWageredStr(e.target.value)}
-                  />
-                </div>
-                <FieldError id={`${errId}-wagered`} problem={showing('wagered')} />
-              </label>
-              <datalist id={`${listId}-site`}>
-                {sites.map((v) => (
-                  <option key={v} value={v} />
-                ))}
-              </datalist>
-            </div>
-
-            <div className="seg quick-casino-results" role="group" aria-label={t('modal.resultGroup')}>
-              {CASINO_RESULTS.map((r) => (
-                <button key={r} type="button" className={`seg-btn quick-casino-${r}`} disabled={busy} onClick={() => tapCasino(r)}>
-                  {t(r === 'won' ? 'casino.won' : 'casino.lost')}
+            <div className="scope-toggle quick-casino-mode" role="radiogroup" aria-label={t('casino.modeGroup')} onKeyDown={onModeKey}>
+              {CASINO_MODES.map((m) => (
+                <button
+                  key={m}
+                  ref={(el) => {
+                    if (el) modeRefs.current.set(m, el)
+                    else modeRefs.current.delete(m)
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === m}
+                  tabIndex={mode === m ? 0 : -1}
+                  className={`scope-btn quick-mode-btn quick-mode-${m}${mode === m ? ' active' : ''}`}
+                  onClick={() => pickMode(m)}
+                >
+                  {t(m === 'result' ? 'casino.modeResult' : 'casino.modeBalance')}
                 </button>
               ))}
             </div>
+
+            {byBalance ? (
+              <>
+                <div className="quick-balance">
+                  <label className="field quick-balance-before">
+                    <span className="field-label">{t('casino.balanceBefore')}</span>
+                    <div className="amount-wrap">
+                      <span className="amount-cur">$</span>
+                      <input
+                        ref={beforeRef}
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="0.01"
+                        placeholder="0.00"
+                        value={beforeStr}
+                        aria-invalid={showing('before') !== null}
+                        aria-describedby={describedBy(showing('before') && `${errId}-before`, lastShown && `${errId}-last`)}
+                        onChange={(e) => setBeforeStr(e.target.value)}
+                      />
+                    </div>
+                    <FieldError id={`${errId}-before`} problem={showing('before')} />
+                    {lastShown && (
+                      <span className="quick-balance-last" id={`${errId}-last`}>
+                        {t('casino.balanceLast', { date: shortDate(lastShown.date) })}
+                      </span>
+                    )}
+                  </label>
+                  <label className="field quick-balance-now">
+                    <span className="field-label">{t('casino.balanceNow')}</span>
+                    <div className="amount-wrap">
+                      <span className="amount-cur">$</span>
+                      <input
+                        ref={nowRef}
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="0.01"
+                        placeholder="0.00"
+                        value={nowStr}
+                        aria-invalid={showing('now') !== null}
+                        aria-describedby={describedBy(showing('now') && `${errId}-now`)}
+                        onChange={(e) => setNowStr(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveBalance()
+                        }}
+                      />
+                    </div>
+                    <FieldError id={`${errId}-now`} problem={showing('now')} />
+                  </label>
+                </div>
+                {/* Live as the boxes change; the colour is on the figure only (it is money). */}
+                <p className="quick-balance-result" id={`${errId}-result`}>
+                  <span>{t('casino.balanceResult')}</span>{' '}
+                  <span className={`quick-balance-figure ${resultTone}`}>{result === null ? '—' : fmtMoney(result)}</span>
+                </p>
+                <div className="quick-casino-more quick-balance-site">{siteField}</div>
+                <button type="button" className="btn btn-primary quick-balance-save" disabled={busy} aria-describedby={`${errId}-result`} onClick={saveBalance}>
+                  {t('common.save')}
+                </button>
+              </>
+            ) : (
+              <>
+                <label className="field quick-casino-amount">
+                  <span className="field-label">{t('casino.amount')}</span>
+                  <div className="amount-wrap">
+                    <span className="amount-cur">$</span>
+                    <input
+                      ref={amountRef}
+                      type="number"
+                      inputMode="decimal"
+                      min="0.01"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={amountStr}
+                      aria-invalid={showing('amount') !== null}
+                      aria-describedby={describedBy(showing('amount') && `${errId}-amount`, `${errId}-why`)}
+                      onChange={(e) => setAmountStr(e.target.value)}
+                    />
+                  </div>
+                  <FieldError id={`${errId}-amount`} problem={showing('amount')} />
+                </label>
+
+                <div className="quick-casino-more">
+                  {siteField}
+                  <label className="field quick-wagered">
+                    <span className="field-label">
+                      {t('casino.wagered')} <span className="field-opt">{t('common.optional')}</span>
+                    </span>
+                    <div className="amount-wrap">
+                      <span className="amount-cur">$</span>
+                      <input
+                        ref={wageredRef}
+                        type="number"
+                        inputMode="decimal"
+                        min="0.01"
+                        step="0.01"
+                        placeholder="0.00"
+                        value={wageredStr}
+                        aria-invalid={showing('wagered') !== null}
+                        aria-describedby={describedBy(showing('wagered') && `${errId}-wagered`)}
+                        onChange={(e) => setWageredStr(e.target.value)}
+                      />
+                    </div>
+                    <FieldError id={`${errId}-wagered`} problem={showing('wagered')} />
+                  </label>
+                </div>
+
+                <div className="seg quick-casino-results" role="group" aria-label={t('modal.resultGroup')}>
+                  {CASINO_RESULTS.map((r) => (
+                    <button key={r} type="button" className={`seg-btn quick-casino-${r}`} disabled={busy} onClick={() => tapCasino(r)}>
+                      {t(r === 'won' ? 'casino.won' : 'casino.lost')}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </>
         ) : (
           <>
@@ -624,9 +802,13 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
         <p className="hint" id={`${errId}-why`}>
           {hintText}
         </p>
-        <button type="button" className="auth-toggle quick-more" onClick={more}>
-          {kind === 'casino' ? t('quick.moreCasino') : t('quick.more')}
-        </button>
+        {/* By balance the play is two boxes and a note made of them: nothing more to carry to the full form (the
+            note is editable there once saved). */}
+        {!byBalance && (
+          <button type="button" className="auth-toggle quick-more" onClick={more}>
+            {kind === 'casino' ? t('quick.moreCasino') : t('quick.more')}
+          </button>
+        )}
       </div>
     </div>
   )

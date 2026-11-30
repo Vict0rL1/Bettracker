@@ -4,7 +4,7 @@
 -- withdrawals, and everyday expenses (cards, expenses, monthly budgets)),
 -- locks them down so each user only sees their own rows, and turns on
 -- realtime so devices stay in sync. It is safe to run again, and on an older
--- install it does what migrations 001..009 do.
+-- install it does what migrations 001..010 do.
 
 create table if not exists public.entries (
   id         uuid primary key default gen_random_uuid(),
@@ -525,3 +525,12 @@ alter table public.expenses drop constraint if exists expenses_original_currency
 alter table public.expenses add  constraint expenses_original_currency_code check (original_currency ~ '^[A-Z]{3}$');
 alter table public.expenses drop constraint if exists expenses_fx_rate_positive;
 alter table public.expenses add  constraint expenses_fx_rate_positive check (fx_rate > 0);
+
+-- Expenses that repeat every month (migration 010). repeats is true on the
+-- first expense of a series (the template: the app offers it again each month
+-- on its day, or the last day of a shorter month); repeat_of is the
+-- template's id on each later expense of the series (an occurrence). No
+-- foreign key: rows sync in any order, and deleting the template leaves its
+-- occurrences as plain expenses.
+alter table public.expenses add column if not exists repeats   boolean not null default false;
+alter table public.expenses add column if not exists repeat_of uuid;

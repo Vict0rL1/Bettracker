@@ -67,13 +67,17 @@ Luego, por este orden (ver "Orden de despliegue seguro" justo debajo):
    gasto pagado en otra moneda, lo pagado, su moneda y la tasa; sin ella todo
    se ve y los presupuestos y la moneda funcionan, pero cada gasto que se
    añada o edite espera en el dispositivo como «Falta actualizar», y la vista
-   Gastos dice qué archivo falta). Todas son aditivas y re-ejecutables (`if
-   not exists`, `drop … if exists` antes de cada constraint, policy y
-   trigger). `supabase/schema.sql` contiene lo mismo acumulado por si
+   Gastos dice qué archivo falta) → `010_recurring_expenses.sql` (después de
+   la 008, y se para con un mensaje si falta: dos columnas en `expenses` para
+   los gastos que se repiten cada mes, `repeats` y `repeat_of`; sin ella todo
+   funciona como antes y nada espera, solo falta la casilla «Se repite cada
+   mes», y la hoja de gasto dice qué archivo falta). Todas son aditivas y
+   re-ejecutables (`if not exists`, `drop … if exists` antes de cada
+   constraint, policy y trigger). `supabase/schema.sql` contiene lo mismo acumulado por si
    prefieres ejecutar un solo archivo. La 001 ya estaba aplicada antes de
    este trabajo. **Para saber cuáles faltan**: pegar
    `supabase/check_migrations.sql` en el editor SQL; solo lee, y lista de la
-   002 a la 009 con «yes» o «NO».
+   002 a la 010 con «yes» o «NO».
 2. **Lectura con IA (opcional)**, después de la 008 y la 009 y antes de
    publicar la app. Es la Edge Function `extract-expenses`; se despliega con la CLI de
    Supabase desde la raíz del repositorio (todo lo que necesita está bajo
@@ -219,6 +223,14 @@ Luego, por este orden (ver "Orden de despliegue seguro" justo debajo):
   aviso, no uno por reintento; la vista Gastos muestra un aviso fijo con el
   nombre del archivo) y se envían solas en cuanto corre la 009. Nunca se
   rechazan ni se pierden. Los borrados de gastos sí pasan.
+- **La 010 tampoco hace falta para arrancar, y sin ella nada espera.** La app
+  no nombra `repeats` ni `repeat_of` hasta haberlas visto (una lectura de esas
+  dos columnas, limitada a una fila, en cuanto la tabla de gastos responde;
+  visto una vez, se recuerda en el dispositivo). Mientras tanto la casilla
+  «Se repite cada mes» no sale y la hoja de gasto dice qué archivo falta; las
+  altas y ediciones van como siempre. Una app anterior que escribe en una base
+  con la 010 no nombra las columnas: sus altas son gastos normales y sus
+  ediciones no tocan una serie.
 - Las comprobaciones de esto contra un Postgres real están en
   `supabase/tests/` (ver "Cómo probar").
 
@@ -236,10 +248,10 @@ vuelven a entrar. En el móvil, por la URL `Network`, también funciona.
 
 ```bash
 npm ci
-npm test            # 1707 tests unitarios en 62 archivos (vitest)
+npm test            # 1766 tests unitarios en 66 archivos (vitest)
 npm run typecheck   # web + escritorio + e2e
 npm run build       # PWA en dist/
-npm run test:e2e    # 317 comprobaciones Playwright, sin backend (puertos 4183, 4182 y 4181)
+npm run test:e2e    # 343 comprobaciones Playwright, sin backend (puertos 4183, 4182 y 4181)
 bash supabase/tests/run.sh   # migraciones y schema.sql contra un Postgres real
 npm run check:rates # el servicio de tasas de cambio DE VERDAD (necesita internet; no está en el CI principal)
 # La Edge Function de la lectura con IA (opcional; npx descarga Deno):
@@ -267,7 +279,7 @@ tirar, y la suite e2e.
 
 `supabase/tests/run.sh` monta la base de tres formas: (A) el esquema con el
 que se publicó la app (`supabase/tests/original_schema.sql`) con filas,
-subido con las migraciones 001→009, cada una dos veces (y, tras cada una,
+subido con las migraciones 001→010, cada una dos veces (y, tras cada una,
 comprueba que `supabase/check_migrations.sql` dice «yes» justo para las que
 ya han corrido); (B) lo mismo subido
 con `schema.sql` dos veces; (C) una instalación desde cero con `schema.sql`
@@ -276,7 +288,8 @@ escribe una versión antigua (sin `status`). En A y B comprueba el backfill;
 en C, el trigger; en las tres, las escrituras de versiones antiguas y
 nuevas, las constraints y, para `bankroll_moves` y las tres tablas de gastos
 (sección 11 de `checks.sql`; la 12 es la 009: las tres columnas del gasto en
-otra moneda, sus cinco constraints, una app anterior que no las nombra), la
+otra moneda, sus cinco constraints, una app anterior que no las nombra; la 13
+es la 010: las dos columnas de los gastos que se repiten, sin FK), la
 regla de conflicto, la cascada al borrar el
 usuario y las policies ejercidas como un usuario
 conectado (rol `authenticated`, que crea `stubs.sql`; por eso necesita un
@@ -303,7 +316,10 @@ una base sin la 004 ni la 005; `'behind-005'`, con la 004 y sin la 005
 (`e2e:migrated-005` la "ejecuta"); `'behind-008'`, con la 004, la 005 y la
 007 y sin la 008 (`e2e:migrated-008`); `'behind-009'`, con todo hasta la 008
 y sin la 009 (`e2e:migrated-009`: sin ella las lecturas de gastos no traen
-las tres columnas y una escritura que las nombre recibe PGRST204). La opción
+las tres columnas y una escritura que las nombre recibe PGRST204);
+`'behind-010'`, con todo hasta la 009 y sin la 010 (`e2e:migrated-010`: las
+lecturas no traen `repeats` ni `repeat_of`, una lectura que los selecciona
+recibe 42703 y una escritura que los nombra, PGRST204). La opción
 `fx` hace que el harness conteste por el servicio de tasas de cambio
 (`api.frankfurter.dev`; por defecto 1 USD = 1,4 CAD, con modos `fail`,
 `offline`, `unsupported`, `garbage` y `delayMs`; `setFx` lo cambia a mitad
@@ -322,6 +338,162 @@ recibo» de la hoja) y `openExpenseSettings` (menú ☰ → Ajustes de gastos). 
 Playwright llegara a `localhost`; en CI no.
 
 ## Qué cambió, por fases
+
+### Cuatro mejoras pequeñas (noviembre 2026)
+
+Cuatro de las cinco mejoras que el dueño aprobó («haz todas»); la quinta,
+los gastos que se repiten, va en su propia sección. **Sin migración**, sin
+dependencias nuevas y sin tocar la sincronización.
+
+- **Casino por saldo** (`QuickAdd.tsx`, `lib/casino.ts`,
+  `data/casinoBalance.ts`). Bajo las fichas de juego del lado Casino,
+  **Resultado | Saldo** (grupo de radio, el mismo teclado que Deportes |
+  Casino). Saldo: **Saldo al empezar** y **Saldo ahora**, una línea en vivo
+  («Resultado: -$50.00», el color solo en la cifra) y un solo **Guardar**.
+  Se guarda una jugada normal: la diferencia en céntimos como resultado, el
+  estado por el signo (0 es push), sin stake ni cuota, el sitio como casa y
+  la nota «Saldo $200.00 → $150.00» (editable). Cada dispositivo recuerda,
+  por usuario y sitio, el último «Saldo ahora» y su fecha, y la próxima vez
+  lo pone en «Saldo al empezar» diciendo «Último saldo, 28 nov»; también
+  recuerda el modo. Nada se sincroniza; cerrar sesión olvida los saldos. El
+  borrador guarda las dos casillas. Detalle en `docs/casino-2026-11.md`,
+  «Por saldo».
+- **El ROI vacío lleva a algún sitio** (`HeroStats.tsx`,
+  `SettingsDialog.tsx`). Con «—» porque ninguna apuesta resuelta tiene
+  stake: sin stake por defecto, un botón de texto **Poner un stake por
+  defecto** que abre Ajustes con el foco en esa casilla (prop `focus` de
+  `SettingsDialog`, `openSettings(focus)` en `App`); con uno, «Las apuestas
+  nuevas llevan $25.00 de stake.». Va en una línea propia bajo la de
+  siempre, que se queda (explica el «—»). Nada hasta que cargan los
+  ajustes; nada con un rango sin apuestas ni sin apuestas en la cuenta. A
+  640 px o menos el botón mide 44 px sin alargar la línea (márgenes
+  negativos).
+- **La proyección solo cuando dice algo** (`lib/spend.ts`
+  `PACE_MIN_DAYS = 4`, `SpendSummary.tsx`). Del 1 al 3 del mes en curso no
+  hay proyección: «2 días · aún es pronto para proyectar». Desde el 4, como
+  antes. La media se ve desde el día 1. Las e2e que dicen «on pace» ya no
+  dependen del día: `expenses-summary.spec.ts` fija el reloj del navegador
+  (`page.clock`) en el 17 de noviembre de 2026, y una prueba nueva fija el
+  2 y el 4.
+- **Enlaces que abren una acción** (`lib/intent.ts`, `App.tsx`,
+  `vite.config.ts`). Al arrancar se lee `?add=expense` (Gastos y la hoja de
+  gasto), `?add=scan` (la hoja en su paso de escanear; el selector de
+  archivos espera un toque, iOS no deja abrirlo solo), `?add=bet` (Apuestas
+  y el registro rápido, en el lado de siempre) y `?add=casino` (el registro
+  rápido en Casino). Se actúa cuando el panel está listo: con las apuestas y
+  los ajustes cargados (el stake por defecto, la moneda de los gastos) y,
+  para un gasto, las tarjetas (con la que empieza la hoja); sin sesión o sin
+  conexión basta lo del dispositivo. Sin sesión iniciada, la intención
+  espera en `sessionStorage` (`bettracker:intent`) hasta que se entra,
+  recarga incluida. Luego `history.replaceState` quita el parámetro (el
+  resto de la dirección y el hash se quedan) y una recarga no vuelve a
+  abrir nada. Un valor desconocido se ignora; si ya hay un diálogo abierto,
+  la acción se descarta (los diálogos no se apilan). `T` y el + no cambian.
+  El manifiesto de la PWA lleva `shortcuts` (Add expense, Scan receipt, Add
+  bet), que usan Android y el escritorio; iOS los ignora. Cambio mínimo en
+  `ExpenseSheet.tsx`: la prop opcional `startAt?: 'scan'` y su uso en el
+  estado inicial, nada más (la parte de gastos que se repiten edita ese
+  archivo en paralelo). El README explica cómo hacer un Atajo de iOS («Abrir
+  URL» con la dirección y `?add=expense`) y que iOS abre esos enlaces en
+  Safari, no en la app instalada: hay que iniciar sesión una vez también en
+  Safari.
+
+**Decisiones donde el encargo dejaba margen.** El saldo recordado lleva la
+fecha de la jugada (no la del día en que se guardó). «Más datos (nota…)» no
+sale en Saldo (pasar las dos casillas al formulario completo las perdería;
+la nota se edita después). Si se cambia el sitio y «Saldo al empezar» sigue
+con lo que trajo el anterior, trae el del nuevo. El texto del ROI con stake
+por defecto va en dólares (como la casilla de Ajustes), también con
+unidades. Con un stake por defecto de 0 se dice tal cual («$0.00»). La
+nota de la jugada va en el idioma del momento y en dólares
+(`fmtMoneyPlain`), nunca en unidades. Los atajos del manifiesto llevan el
+icono de 192 px. Un `?add=` desconocido no se toca en la dirección.
+
+**Cómo se probó.** `npm run typecheck`; 1729 unitarios en 64 archivos
+(nuevos `lib/intent.test.ts` y `data/casinoBalance.test.ts`; casos en
+`casino`, `spend` y `drafts`); `npm run build`; la suite e2e completa
+(338, con `e2e/shortcuts.spec.ts` nuevo, 7; `e2e/casino-balance.spec.ts`
+nuevo, 7; seis más en `hero.spec.ts` y una en `expenses-summary.spec.ts`).
+`demo.spec.ts` «Load sample data…» fallaba a fin de mes por la fecha (no por
+estos cambios): el mes de ejemplo se rellena hasta hoy, y desde el día 26
+más o menos el total ($1,240.28 de $1,500) y Visa ($819.22 de $1,000)
+también pasan del 80 %, así que `.budget-row.is-near` encontraba tres filas
+en vez de una. Ahora esa prueba fija el reloj en el 17 del mes en curso
+(y «Gastos que se repiten» sube además esos dos presupuestos de ejemplo).
+Capturas a 320, 393 y 1280 px, en oscuro y claro, en español e inglés.
+**Expectativas que cambian a propósito**: en `spend.test.ts`, las pruebas de
+`pace` que proyectaban el día 2 y el 3 pasan al 4, al 6 y al 7 (esos días
+ahora no proyectan; el día 3 conserva su media); en
+`e2e/expenses-summary.spec.ts`, la primera prueba corre con el reloj fijo
+en el 17 de noviembre de 2026 y calcula sus cifras de ese día (sin la rama
+para cuando hoy es el último día del mes). Ninguna otra e2e cambió. Los
+totales de «Cómo probar» (unitarios y e2e) se dejan para cuando se junte
+con la parte de gastos que se repiten, que también los cambia.
+
+**Pendiente.** Probar en un iPhone de verdad el Atajo «Abrir URL» y en un
+Android los atajos del icono (aquí solo se comprobó el manifiesto y los
+enlaces en Chromium).
+
+### Gastos que se repiten (noviembre 2026)
+
+Petición del dueño: que las suscripciones y el alquiler vuelvan cada mes sin
+escribirlos otra vez. Detalle en `docs/expenses-2026-11.md`, «Gastos que se
+repiten cada mes».
+
+- **Migración 010** (`010_recurring_expenses.sql`, aditiva, re-ejecutable,
+  después de la 008): `expenses.repeats` (`boolean not null default false`,
+  en la **plantilla**, el primer gasto de la serie) y `expenses.repeat_of`
+  (`uuid`, en cada **repetición**: el id de la plantilla; sin FK). RLS igual.
+  En `schema.sql`, `check_migrations.sql` y la sección 13 de `checks.sql`.
+- **Sin la 010 la app funciona como hoy**: nunca envía esas columnas
+  (`ExpenseInput.repeats`/`repeatOf` son opcionales y `toColumns` solo los
+  escribe si vienen), y solo los añade cuando ha visto la 010
+  (`data/migration010.ts`: una lectura de las dos columnas, `limit(1)`, en
+  cuanto la tabla de gastos responde; «sí» se recuerda por usuario en el
+  dispositivo). Sin ella la casilla no sale y la hoja lo dice en una línea
+  discreta. **Sin aviso fijo**: como nada se envía, nada espera.
+- **La regla** (`lib/repeat.ts`, pura): una plantilla toca este mes si su
+  mes es anterior, ningún gasto de su serie está fechado este mes y hoy es su
+  día o posterior (el 31 es el último día de un mes más corto). **Solo el
+  mes en curso**: no se rellenan meses pasados.
+- **Hoja de gasto**: la casilla «Se repite cada mes» antes de guardar (44 px
+  en el teléfono). En una repetición es la de su plantilla (cambiarla para o
+  reanuda la serie); sin plantilla, no sale.
+- **Vista Gastos**: «Se repiten este mes», sobre la franja, solo el mes en
+  curso y solo si algo toca: «Netflix · $15.99 · 15 nov» con **Añadir** (la
+  hoja rellena desde la plantilla en su fecha de este mes; en otra moneda,
+  con la tasa de ese día), **Ahora no** (hasta fin de mes, en el dispositivo,
+  `localStorage` con try/catch) y **Dejar de repetir** (con Deshacer).
+- **Lista**: un icono de dos flechas tras el comercio de las plantillas que
+  se repiten y de sus repeticiones, con «se repite cada mes» para el lector
+  de pantalla. Nada más cambia en las filas.
+- **Copia completa**: lleva `repeats` y `repeatOf` (una copia de antes se lee
+  sin ellos). **El CSV de gastos no cambia** (sin ids, `repeat_of` no le
+  diría nada a una hoja de cálculo).
+- **Demo**: las suscripciones del mes pasado son plantillas y las de este mes
+  sus repeticiones; Disney+ (en lugar del Tim Hortons del día 3 del mes
+  pasado) queda por añadir, así que la tarjeta sale cualquier día. De paso,
+  los presupuestos total y de la Visa suben a 1.600 y 1.100: a fin de mes
+  pasaban del 80 % y la e2e de la demo («un solo presupuesto cerca»)
+  fallaba en los últimos días de cada mes.
+
+**Cómo se probó.** `npm run typecheck`, `npx vitest run` (1744 en 64
+archivos: nuevos `repeat.test.ts` y `migration010.test.ts`; casos en
+`rowTable`, `rowStorage`, `validate`, `backup`, `fakeSupabase` y `sample`),
+`npm run build`, `bash supabase/tests/run.sh` (las tres variantes con la 010)
+y la suite e2e completa, 322 (las 317 de antes y `e2e/expenses-repeat.spec.ts`,
+5, con el reloj del navegador fijo: al mes siguiente la tarjeta, Añadir, la
+marca, desmarcar para la serie, Dejar de repetir + Deshacer, Ahora no y adónde
+va el foco, una plantilla en USD con la tasa del nuevo día, el backend
+`'behind-010'` y español a 320 px). Capturas a 393 y 1280 px, en oscuro y claro, en español. Los totales
+de pruebas de «Cómo probar» y del mapa de archivos se dejan para cuando se
+junte con «Cuatro mejoras pequeñas», que también añade pruebas.
+**Expectativas que cambian a propósito**: los gastos de prueba de
+`rowTable`, `rowStorage`, `rowOps`, `backup`, `expenseCsv`, `expenseForm`,
+`expenseReview` y `spend` (unitarios) llevan `repeats: false` y `repeatOf:
+null` (en `rowOps`, la fila «con todo lejos de su valor por defecto» es una
+repetición); `sample.test.ts` exige además que solo los presupuestos de
+suscripciones y de ocio destaquen. Ninguna e2e anterior cambió.
 
 ### Revisión en el iPhone (noviembre 2026)
 
@@ -1385,6 +1557,7 @@ src/renderer/src/lib/
                                         y tarjeta); la revisión de lo leído por la IA
   cardMatch.ts  tarjeta por últimos 4 dígitos o nombre
   expenseCsv.ts CSV de gastos
+  repeat.ts     gastos que se repiten cada mes: cuándo toca una plantilla, su fecha, la marca, la hoja rellena
   scanImage.ts, scanImageDom.ts         la imagen a escanear: tamaño, tipo, JPEG
 src/renderer/src/demo/
   fakeSupabase.ts   el Supabase falso de la demo y de la suite e2e
@@ -1408,6 +1581,7 @@ src/renderer/src/data/
   expenseLast.ts                          última tarjeta, categoría y otra moneda usadas en el dispositivo
   fxRates.ts                              tasas de cambio: la petición, la caché del dispositivo, qué se usa sin conexión
   extract.ts                              llamada a la Edge Function extract-expenses
+  migration010.ts, repeatLater.ts         si la base tiene la 010 (y se recuerda); «Ahora no» de este mes
 src/renderer/src/lib/betForm.ts     los problemas de cada casilla, en palabras; rechazos
 src/renderer/src/lib/importPlan.ts  revisión de una importación: duplicados, huella del archivo
 src/renderer/src/lib/backup.ts      copia completa: formato, validación, plan de restauración
@@ -1428,15 +1602,15 @@ src/renderer/src/components/expenses/
   ExpensesView, SpendSummary, SpendChart(+Inner), BudgetsPanel, CategoryBreakdown,
   ExpenseList, ExpenseSheet, ScanPanel, ScanReview, ExpenseSettings, CardsEditor,
   BudgetEditor, CurrencyPicker, useDialog, useRates (las tasas que pide una hoja o una revisión), fxText,
-  CategoryIcon (los once iconos de categoría)
-e2e/*.spec.ts                       317 comprobaciones (mobile.spec.ts: el móvil;
+  CategoryIcon (los once iconos de categoría), RepeatsDue («Se repiten este mes»)
+e2e/*.spec.ts                       343 comprobaciones (mobile.spec.ts: el móvil;
                                     setup.spec.ts y login.spec.ts: el .env y el inicio de sesión;
                                     resilience.spec.ts: pestañas, almacenamiento, fallos del servidor,
                                     importación cortada, lecturas tardías, paginación, ajustes en vuelo;
                                     expenses.spec.ts y expenses-sync.spec.ts: los gastos;
                                     expenses-fx.spec.ts: los gastos en otra moneda)
 e2e/urls.ts                         los puertos de la suite (E2E_PORT, E2E_DEMO_PORT, E2E_DEV_PORT)
-supabase/migrations/00{2,3,4,5,6,7,8,9}_*.sql, supabase/schema.sql
+supabase/migrations/0{02,03,04,05,06,07,08,09,10}_*.sql, supabase/schema.sql
 supabase/check_migrations.sql       consulta de solo lectura: qué migraciones tiene ya el proyecto
 scripts/check-rates.mjs             `npm run check:rates`: el servicio de tasas real, leído con lib/fx.ts
 .github/workflows/rates-contract.yml  ese chequeo, aparte del CI (a mano y en PR que tocan las tasas)

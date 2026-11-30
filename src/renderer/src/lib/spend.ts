@@ -76,6 +76,14 @@ const dayOf = (today: string): number => Number(today.slice(8, 10))
 const netThroughDay = (rows: readonly Expense[], day: number): number =>
   rows.reduce((sum, e) => (Number(e.date.slice(8, 10)) <= day ? sum + cents(e.amount) : sum), 0)
 
+/**
+ * The first day of the current month on which the projection is shown. On the 1st to the 3rd one grocery run is
+ * most of the average, and thirty times it is no forecast (a $90 shop on the 1st would read "on pace for $2,700").
+ * From the 4th the average has a few days under it. The average itself shows from the 1st: it is what was spent,
+ * not a guess.
+ */
+export const PACE_MIN_DAYS = 4
+
 export interface Pace {
   /** The days the average is over: today's day in the current month, all of a past one, none of a future one. */
   daysCounted: number
@@ -83,7 +91,11 @@ export interface Pace {
   counted: number
   /** counted / daysCounted, to the cent; null for a month still to come. */
   dailyAverage: number | null
-  /** Where the month ends at this pace (the current month only): the average over every day of the month, plus what is already dated after today. */
+  /**
+   * Where the month ends at this pace (the current month only, from day PACE_MIN_DAYS): the average over every day of
+   * the month, plus what is already dated after today. Null for a past or future month, and in the current one before
+   * day PACE_MIN_DAYS (too early to project).
+   */
   projected: number | null
   state: 'past' | 'current' | 'future'
 }
@@ -93,7 +105,7 @@ export interface Pace {
  *  - The current month: the average is the net of the rows dated through today (local) over today's day number. An
  *    expense logged ahead (rent due on the 30th, entered on the 2nd) is NOT in it: it would triple the average of two
  *    days. The projection is that average over every day of the month, plus the net of the rows dated after today,
- *    which is committed whatever the pace. Both to the cent.
+ *    which is committed whatever the pace. Both to the cent. Before day PACE_MIN_DAYS there is no projection.
  *  - A past month: the average over all its days; no projection (the month is what it was).
  *  - A future month: nothing to say.
  */
@@ -110,7 +122,7 @@ export function pace(list: readonly Expense[], ym: MonthKey, today: string): Pac
     daysCounted: td,
     counted: fromCents(through),
     dailyAverage: fromCents(Math.round(through / td)),
-    projected: fromCents(Math.round((through / td) * days) + (whole - through)),
+    projected: td < PACE_MIN_DAYS ? null : fromCents(Math.round((through / td) * days) + (whole - through)),
     state: 'current'
   }
 }

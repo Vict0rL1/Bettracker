@@ -62,7 +62,7 @@ function originalOf(amount: unknown, currency: unknown, rate: unknown): Original
 }
 
 /** An expense's fields from an input (a clean one: queued inputs are normalized before they are queued). */
-const expenseFields = (input: ExpenseInput): Omit<Expense, 'id' | 'createdAt' | 'updatedAt'> => ({
+const expenseFields = (input: ExpenseInput): Omit<Expense, 'id' | 'createdAt' | 'updatedAt' | 'repeats' | 'repeatOf'> => ({
   date: input.date,
   amount: input.amount,
   ...originalOf(input.originalAmount, input.originalCurrency, input.fxRate),
@@ -71,6 +71,15 @@ const expenseFields = (input: ExpenseInput): Omit<Expense, 'id' | 'createdAt' | 
   category: toCategory(input.category),
   note: input.note ?? '',
   source: input.source === 'ai' ? 'ai' : 'manual'
+})
+
+/**
+ * Migration 010's two fields as an input sets them: only those it has (see ExpenseInput). An edit without them leaves
+ * the row's as they are, as the database does; an add without them gets the database's defaults (fromInput).
+ */
+const repeatFields = (input: ExpenseInput): Partial<Pick<Expense, 'repeats' | 'repeatOf'>> => ({
+  ...(input.repeats !== undefined ? { repeats: input.repeats === true } : {}),
+  ...(input.repeatOf !== undefined ? { repeatOf: typeof input.repeatOf === 'string' && input.repeatOf !== '' ? input.repeatOf : null } : {})
 })
 
 const cardFields = (input: ExpenseCardInput): Omit<ExpenseCard, 'id' | 'createdAt' | 'updatedAt'> => ({
@@ -103,6 +112,9 @@ export const EXPENSES_SPEC: RowTableSpec<Expense, ExpenseInput> = {
     category: toCategory(row.category),
     note: text(row.note),
     source: row.source === 'ai' ? 'ai' : 'manual',
+    // Absent before migration 010: a plain expense.
+    repeats: row.repeats === true,
+    repeatOf: typeof row.repeat_of === 'string' && row.repeat_of !== '' ? row.repeat_of : null,
     createdAt: text(row.created_at),
     updatedAt: text(row.updated_at)
   }),
@@ -121,7 +133,11 @@ export const EXPENSES_SPEC: RowTableSpec<Expense, ExpenseInput> = {
       merchant: f.merchant,
       category: f.category,
       note: f.note,
-      source: f.source
+      source: f.source,
+      // 010's two only when the input has them: an app whose database is without 010 never names them (App gives them
+      // only once it has seen 010), so its writes go through as before.
+      ...(clean.repeats !== undefined ? { repeats: clean.repeats } : {}),
+      ...(clean.repeatOf !== undefined ? { repeat_of: clean.repeatOf } : {})
     }
   },
   normalize: normalizeExpense,
@@ -135,7 +151,10 @@ export const EXPENSES_SPEC: RowTableSpec<Expense, ExpenseInput> = {
     merchant: e.merchant,
     category: e.category,
     note: e.note,
-    source: e.source
+    source: e.source,
+    // Only what differs from the database's defaults (an Undo's re-add): a plain expense never names 010's columns.
+    ...(e.repeats ? { repeats: true } : {}),
+    ...(e.repeatOf !== null ? { repeatOf: e.repeatOf } : {})
   }),
   // A cached row that would poison the totals (no id, no date, an amount that is no number or the 0 the database refuses) is left out.
   hydrate: (raw) => {
@@ -155,12 +174,15 @@ export const EXPENSES_SPEC: RowTableSpec<Expense, ExpenseInput> = {
       category: toCategory(r.category),
       note: text(r.note),
       source: r.source === 'ai' ? 'ai' : 'manual',
+      // A row cached before the app knew of 010 is a plain expense.
+      repeats: r.repeats === true,
+      repeatOf: typeof r.repeatOf === 'string' && r.repeatOf !== '' ? r.repeatOf : null,
       createdAt: text(r.createdAt),
       updatedAt: text(r.updatedAt)
     }
   },
-  fromInput: (id, input, createdAt, updatedAt) => ({ id, ...expenseFields(input), createdAt, updatedAt }),
-  withInput: (row, input, updatedAt) => ({ ...row, ...expenseFields(input), updatedAt }),
+  fromInput: (id, input, createdAt, updatedAt) => ({ id, ...expenseFields(input), repeats: false, repeatOf: null, ...repeatFields(input), createdAt, updatedAt }),
+  withInput: (row, input, updatedAt) => ({ ...row, ...expenseFields(input), ...repeatFields(input), updatedAt }),
   compare: byDateThenCreated,
   // 009's columns: the table can be read while its writes still wait for them.
   columnsMayLag: true

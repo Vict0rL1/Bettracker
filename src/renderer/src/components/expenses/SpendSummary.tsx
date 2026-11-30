@@ -194,7 +194,8 @@ export default function SpendSummary({ ym, month, versus, pace: p, budgets, card
             {p.state === 'current' ? (
               <>
                 <span>{tn('day', p.daysCounted)}</span>
-                <span className="spend-pace-proj">{t('spend.onPace', { amount: money.plain(p.projected ?? 0) })}</span>
+                {/* The first days of a month say so instead of projecting (lib/spend.ts PACE_MIN_DAYS). */}
+                <span className="spend-pace-proj">{p.projected === null ? t('spend.tooEarly') : t('spend.onPace', { amount: money.plain(p.projected) })}</span>
               </>
             ) : p.state === 'past' ? (
               t('spend.overDays', { days: tn('day', p.daysCounted) })

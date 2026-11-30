@@ -840,4 +840,81 @@ do $$ begin
   delete from public.expenses where id in ('70000000-0000-4000-8000-000000000030', '70000000-0000-4000-8000-000000000031', '70000000-0000-4000-8000-000000000032', '70000000-0000-4000-8000-000000000033', '70000000-0000-4000-8000-000000000034');
 end $$;
 
+-- 13. Migration 010: expenses that repeat every month. repeats marks the
+-- template (the first expense of a series), repeat_of names it on each later
+-- occurrence. No foreign key: rows sync in any order.
+do $$ begin
+  assert (select count(*) from public.expenses where repeats or repeat_of is not null) = 0, 'every expense from before 010 is a plain one';
+  assert (select format_type(atttypid, atttypmod) from pg_attribute where attrelid = 'public.expenses'::regclass and attname = 'repeats') = 'boolean', 'repeats is boolean';
+  assert (select attnotnull from pg_attribute where attrelid = 'public.expenses'::regclass and attname = 'repeats'), 'repeats is never null';
+  assert (select format_type(atttypid, atttypmod) from pg_attribute where attrelid = 'public.expenses'::regclass and attname = 'repeat_of') = 'uuid', 'repeat_of is a uuid';
+  assert (select not attnotnull from pg_attribute where attrelid = 'public.expenses'::regclass and attname = 'repeat_of'), 'repeat_of is optional';
+  assert not exists (select 1 from pg_constraint c join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+                     where c.conrelid = 'public.expenses'::regclass and c.contype = 'f' and a.attname = 'repeat_of'), 'repeat_of has no foreign key';
+end $$;
+
+-- 13a. An app from before 010 names neither: its adds are plain expenses,
+-- and its edits leave a series alone. An occurrence may come before its
+-- template, or outlive it.
+insert into public.expenses (id, user_id, date, amount, merchant, updated_at) values
+  ('70000000-0000-4000-8000-000000000040', '00000000-0000-0000-0000-000000000005', '2026-11-18', 9.99, 'Old app', '2026-11-18 08:00:00+00');
+insert into public.expenses (id, user_id, date, amount, merchant, category, repeat_of, updated_at) values
+  ('70000000-0000-4000-8000-000000000042', '00000000-0000-0000-0000-000000000005', '2026-11-15', 15.99, 'Netflix', 'subscriptions', '70000000-0000-4000-8000-000000000041', '2026-11-18 08:00:00+00'),
+  ('70000000-0000-4000-8000-000000000043', '00000000-0000-0000-0000-000000000005', '2026-11-01', 1200, 'Rent', 'home', '70000000-0000-4000-8000-0000000000ff', '2026-11-18 08:00:00+00');
+insert into public.expenses (id, user_id, date, amount, merchant, category, repeats, repeat_of, updated_at) values
+  ('70000000-0000-4000-8000-000000000041', '00000000-0000-0000-0000-000000000005', '2026-10-15', 15.99, 'Netflix', 'subscriptions', true, null, '2026-11-18 08:00:00+00');
+do $$ begin
+  assert (select not repeats and repeat_of is null from public.expenses where id = '70000000-0000-4000-8000-000000000040'), 'an older app''s expense is a plain one';
+  assert (select repeats and repeat_of is null from public.expenses where id = '70000000-0000-4000-8000-000000000041'), 'a template repeats';
+  assert (select not repeats and repeat_of = '70000000-0000-4000-8000-000000000041' from public.expenses where id = '70000000-0000-4000-8000-000000000042'), 'an occurrence names its template';
+  assert (select repeat_of from public.expenses where id = '70000000-0000-4000-8000-000000000043') = '70000000-0000-4000-8000-0000000000ff', 'an occurrence whose template is not there is kept';
+end $$;
+update public.expenses set amount = 17.99, note = 'edited by an older app', updated_at = '2026-11-18 09:00:00+00'
+ where id = '70000000-0000-4000-8000-000000000041' and updated_at <= '2026-11-18 09:00:00+00';
+do $$ begin
+  assert (select repeats and amount = 17.99 from public.expenses where id = '70000000-0000-4000-8000-000000000041'), 'an older app''s edit leaves the series repeating';
+end $$;
+
+-- 13b. The current app stops and restarts a series with the conflict rule;
+-- deleting the template leaves its occurrences as they are.
+do $$
+declare n int;
+begin
+  update public.expenses set repeats = false, repeat_of = null, updated_at = '2026-11-18 10:00:00+00'
+   where id = '70000000-0000-4000-8000-000000000041' and updated_at <= '2026-11-18 10:00:00+00';
+  get diagnostics n = row_count;
+  assert n = 1, 'a later edit stops the series';
+  update public.expenses set repeats = true, updated_at = '2026-11-18 09:30:00+00'
+   where id = '70000000-0000-4000-8000-000000000041' and updated_at <= '2026-11-18 09:30:00+00';
+  get diagnostics n = row_count;
+  assert n = 0, 'an earlier edit is refused';
+  assert (select not repeats from public.expenses where id = '70000000-0000-4000-8000-000000000041'), 'the later edit stands';
+  delete from public.expenses where id = '70000000-0000-4000-8000-000000000041';
+  assert (select repeat_of from public.expenses where id = '70000000-0000-4000-8000-000000000042') = '70000000-0000-4000-8000-000000000041', 'an occurrence outlives its template';
+  perform pg_temp.refuses($q$insert into public.expenses (user_id, date, amount, repeats) values ('00000000-0000-0000-0000-000000000005', '2026-11-17', 4, null)$q$, '23502');
+  perform pg_temp.refuses($q$insert into public.expenses (user_id, date, amount, repeat_of) values ('00000000-0000-0000-0000-000000000005', '2026-11-17', 4, 'Netflix')$q$, '22P02');
+end $$;
+
+-- 13c. The policies cover the new columns like the rest of the row: a
+-- signed-in user (…06) writes and reads their own series, and never stops
+-- another's. Rolled back.
+begin;
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-000000000006';
+do $$
+declare n int;
+begin
+  insert into public.expenses (user_id, date, amount, merchant, repeats) values (auth.uid(), '2026-10-03', 9.99, 'Spotify', true);
+  assert (select repeats from public.expenses) = true, 'a user reads their own template';
+  update public.expenses set repeats = true where id = '70000000-0000-4000-8000-000000000040';
+  get diagnostics n = row_count;
+  assert n = 0, 'another user''s expense cannot be made to repeat';
+end $$;
+rollback;
+do $$ begin
+  assert (select not repeats from public.expenses where id = '70000000-0000-4000-8000-000000000040'), 'the other user left the series alone';
+  -- Section 11's totals count user …05's rows: put them back as they were.
+  delete from public.expenses where id in ('70000000-0000-4000-8000-000000000040', '70000000-0000-4000-8000-000000000042', '70000000-0000-4000-8000-000000000043');
+end $$;
+
 select 'checks passed' as result;

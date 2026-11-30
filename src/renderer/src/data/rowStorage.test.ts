@@ -30,7 +30,7 @@ const at = (n: number): string => `2026-11-0${n}T10:00:00.000Z`
 const FIXTURES: Fixture[] = [
   {
     spec: EXPENSES_SPEC as unknown as RowStorageSpec<RowBase, unknown>,
-    row: (id, createdAt, n = 1) => ({ id, date: '2026-11-05', amount: n, originalAmount: null, originalCurrency: null, fxRate: null, cardId: null, merchant: '', category: 'coffee', note: '', source: 'manual', createdAt, updatedAt: createdAt }),
+    row: (id, createdAt, n = 1) => ({ id, date: '2026-11-05', amount: n, originalAmount: null, originalCurrency: null, fxRate: null, cardId: null, merchant: '', category: 'coffee', note: '', source: 'manual', repeats: false, repeatOf: null, createdAt, updatedAt: createdAt }),
     input: (n) => ({ date: '2026-11-10', amount: n, originalAmount: null, originalCurrency: null, fxRate: null, cardId: null, merchant: 'Shop', category: 'food', note: '', source: 'manual' }),
     poison: [null, 'x', { date: '2026-11-05', amount: 1 }, { id: 'p', date: '2026-02-30', amount: 1 }, { id: 'p', date: '2026-11-05', amount: 0 }, { id: 'p', date: '2026-11-05', amount: 'x' }]
   },
@@ -180,7 +180,7 @@ describe.each(FIXTURES.map((f) => [f.spec.name, f] as const))('row storage: %s',
 
 describe('expenses order', () => {
   it('goes by date first, then by when each was made, then id', () => {
-    const e = (id: string, date: string, createdAt: string): Expense => ({ id, date, amount: 1, originalAmount: null, originalCurrency: null, fxRate: null, cardId: null, merchant: '', category: 'other', note: '', source: 'manual', createdAt, updatedAt: createdAt })
+    const e = (id: string, date: string, createdAt: string): Expense => ({ id, date, amount: 1, originalAmount: null, originalCurrency: null, fxRate: null, cardId: null, merchant: '', category: 'other', note: '', source: 'manual', repeats: false, repeatOf: null, createdAt, updatedAt: createdAt })
     const rows = [e('a', '2026-11-03', at(1)), e('b', '2026-11-01', at(5)), e('c', '2026-11-01', at(2)), e('d', '2026-11-01', at(2))]
     expect(sortRows(EXPENSES_SPEC, rows).map((r) => r.id)).toEqual(['c', 'd', 'b', 'a'])
   })
@@ -219,6 +219,48 @@ describe('expenses cache: paid in another currency (migration 009)', () => {
     expect(shown).toEqual([expect.objectContaining({ id: 'e1', amount: 16.84, originalAmount: 12, originalCurrency: 'USD', fxRate: 1.4034 })])
     const edit: PendingOp<ExpenseInput> = { opId: 'o2', kind: 'update', id: 'e1', input: { date: '2026-11-13', amount: 16.84 }, editedAt: at(3) }
     expect(applyRowOutbox(EXPENSES_SPEC, [], [add, edit])).toEqual([expect.objectContaining({ id: 'e1', originalAmount: null, originalCurrency: null, fxRate: null })])
+  })
+})
+
+describe('expenses cache: repeating every month (migration 010)', () => {
+  const TEMPLATE = 'e0e0e0e0-0000-4000-8000-000000000001'
+  const cached = (over: Record<string, unknown>) => ({ id: 'e1', date: '2026-11-15', amount: 15.99, cardId: null, merchant: 'Netflix', category: 'subscriptions', note: '', source: 'manual', createdAt: at(1), updatedAt: at(1), ...over })
+  const load = (rows: unknown[]): Expense[] | null => {
+    localStorage.setItem(rowKeys('u1', 'expenses').cache, JSON.stringify(rows))
+    return loadRowCache('u1', EXPENSES_SPEC)
+  }
+
+  it('keeps a template’s flag and an occurrence’s template', () => {
+    expect(load([cached({ repeats: true, repeatOf: null }), cached({ id: 'e2', repeatOf: TEMPLATE })])).toEqual([
+      expect.objectContaining({ id: 'e1', repeats: true, repeatOf: null }),
+      expect.objectContaining({ id: 'e2', repeats: false, repeatOf: TEMPLATE })
+    ])
+  })
+
+  it('reads a row cached before the app knew of them, or with nonsense in them, as a plain expense', () => {
+    expect(load([cached({}), cached({ id: 'e2', repeats: 'yes', repeatOf: 7 })])).toEqual([
+      expect.objectContaining({ id: 'e1', repeats: false, repeatOf: null }),
+      expect.objectContaining({ id: 'e2', repeats: false, repeatOf: null })
+    ])
+  })
+
+  it('a queued edit without them leaves a series as it is; one with them sets it', () => {
+    const add: PendingOp<ExpenseInput> = { opId: 'o1', kind: 'add', id: 'e1', input: { date: '2026-11-15', amount: 15.99, repeats: true, repeatOf: null }, queuedAt: at(2) }
+    expect(applyRowOutbox(EXPENSES_SPEC, [], [add])).toEqual([expect.objectContaining({ id: 'e1', repeats: true, repeatOf: null })])
+    const plain: PendingOp<ExpenseInput> = { opId: 'o2', kind: 'update', id: 'e1', input: { date: '2026-11-15', amount: 16.99 }, editedAt: at(3) }
+    expect(applyRowOutbox(EXPENSES_SPEC, [], [add, plain])).toEqual([expect.objectContaining({ amount: 16.99, repeats: true, repeatOf: null })])
+    const stop: PendingOp<ExpenseInput> = { opId: 'o3', kind: 'update', id: 'e1', input: { date: '2026-11-15', amount: 16.99, repeats: false }, editedAt: at(4) }
+    expect(applyRowOutbox(EXPENSES_SPEC, [], [add, plain, stop])).toEqual([expect.objectContaining({ repeats: false, repeatOf: null })])
+    // An add without them is a plain expense, as the database's defaults make it.
+    const bare: PendingOp<ExpenseInput> = { opId: 'o4', kind: 'add', id: 'e2', input: { date: '2026-11-15', amount: 3 }, queuedAt: at(2) }
+    expect(applyRowOutbox(EXPENSES_SPEC, [], [bare])).toEqual([expect.objectContaining({ id: 'e2', repeats: false, repeatOf: null })])
+  })
+
+  it('an Undo’s re-add names them only when they differ from the defaults', () => {
+    const plain = EXPENSES_SPEC.hydrate(cached({})) as Expense
+    expect('repeats' in EXPENSES_SPEC.toInput(plain) || 'repeatOf' in EXPENSES_SPEC.toInput(plain)).toBe(false)
+    expect(EXPENSES_SPEC.toInput({ ...plain, repeats: true })).toMatchObject({ repeats: true })
+    expect(EXPENSES_SPEC.toInput({ ...plain, repeatOf: TEMPLATE })).toMatchObject({ repeatOf: TEMPLATE })
   })
 })
 

@@ -35,6 +35,8 @@ const expense = (over: Partial<Expense> = {}): Expense => ({
   category: 'coffee',
   note: 'with Ana',
   source: 'manual',
+  repeats: false,
+  repeatOf: null,
   createdAt: '2026-11-17T08:00:00Z',
   updatedAt: '2026-11-17T08:00:00Z',
   ...over

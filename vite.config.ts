@@ -70,6 +70,13 @@ export default defineConfig(({ mode }) => ({
           { src: 'pwa-192.png', sizes: '192x192', type: 'image/png' },
           { src: 'pwa-512.png', sizes: '512x512', type: 'image/png' },
           { src: 'maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+        ],
+        // A long press on the installed app's icon (Android, desktop Chrome and Edge; iOS ignores them). Each opens
+        // the app on its action (src/renderer/src/lib/intent.ts), which takes the parameter out of the address.
+        shortcuts: [
+          { name: 'Add expense', short_name: 'Expense', url: '/?add=expense', icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }] },
+          { name: 'Scan receipt', short_name: 'Scan', url: '/?add=scan', icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }] },
+          { name: 'Add bet', short_name: 'Bet', url: '/?add=bet', icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }] }
         ]
       },
       workbox: {

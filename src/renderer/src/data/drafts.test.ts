@@ -68,6 +68,20 @@ describe('drafts', () => {
     expect(loadQuickDraft(U)).toBeNull()
   })
 
+  it('the casino side by balance keeps its mode and both boxes; a draft from before Balance still opens', () => {
+    const casino = { game: 'Dice', amount: '', site: 'Stake', wagered: '' }
+    saveQuickDraft(U, { stake: '', odds: '', sport: '', book: '', betType: '', profit: '', kind: 'casino', casino, casinoMode: 'balance', balance: { before: '200', now: '150' } })
+    expect(loadQuickDraft(U)).toMatchObject({ casinoMode: 'balance', balance: { before: '200', now: '150' } })
+    localStorage.setItem('bettracker:draft-quick:user-1', JSON.stringify({ stake: '', odds: '', sport: '', book: '', betType: '', profit: '', kind: 'casino', casino }))
+    expect(loadQuickDraft(U)?.balance).toBeUndefined()
+    expect(loadQuickDraft(U)?.casinoMode).toBeUndefined()
+    // A mode or boxes that are not ones make it no draft.
+    localStorage.setItem('bettracker:draft-quick:user-1', JSON.stringify({ stake: '', odds: '', sport: '', book: '', betType: '', profit: '', casinoMode: 'sum' }))
+    expect(loadQuickDraft(U)).toBeNull()
+    localStorage.setItem('bettracker:draft-quick:user-1', JSON.stringify({ stake: '', odds: '', sport: '', book: '', betType: '', profit: '', balance: { before: 200, now: '150' } }))
+    expect(loadQuickDraft(U)).toBeNull()
+  })
+
   it('ignores what storage holds that is no draft', () => {
     localStorage.setItem('bettracker:draft-quick:user-1', '{"stake":5}')
     expect(loadQuickDraft(U)).toBeNull()

@@ -89,12 +89,14 @@ export const isRateLimit = (err: unknown): boolean =>
  * the deposits and withdrawals of 005, the expenses, cards and budgets of
  * 008 and the currency column, and the three columns 009 adds to the
  * expenses: every add and edit of an expense names them, as every bet names
- * closing_odds), and the one-bet-per-day constraint that migration 001
- * removes. Callers use this to tell the user exactly what to do instead of
+ * closing_odds; and the two of 010, which the app names only once it has seen
+ * them, so a write naming them that still meets a database without them
+ * waits rather than being refused for good), and the one-bet-per-day
+ * constraint that migration 001 removes. Callers use this to tell the user exactly what to do instead of
  * showing a raw PostgREST error.
  */
 export function isMigrationNeededError(err: unknown): boolean {
-  return /column .*(stake|sport|book|bet_type|odds|status|closing_odds|expense_currency|original_amount|original_currency|fx_rate).* does not exist|could not find the .*(stake|sport|book|bet_type|odds|status|closing_odds|expense_currency|original_amount|original_currency|fx_rate).* column|relation .*(user_settings|bankroll_moves|expense_cards|expense_budgets|expenses).* does not exist|could not find the table .*(user_settings|bankroll_moves|expense_cards|expense_budgets|expenses)|entries_user_id_date_key/i.test(
+  return /column .*(stake|sport|book|bet_type|odds|status|closing_odds|expense_currency|original_amount|original_currency|fx_rate|repeats|repeat_of).* does not exist|could not find the .*(stake|sport|book|bet_type|odds|status|closing_odds|expense_currency|original_amount|original_currency|fx_rate|repeats|repeat_of).* column|relation .*(user_settings|bankroll_moves|expense_cards|expense_budgets|expenses).* does not exist|could not find the table .*(user_settings|bankroll_moves|expense_cards|expense_budgets|expenses)|entries_user_id_date_key/i.test(
     messageOf(err)
   )
 }

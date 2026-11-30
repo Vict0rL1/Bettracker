@@ -16,8 +16,9 @@ without a stake still count toward P/L and win rate, and the app tells you how
 many are missing one instead of quietly guessing.
 
 Play **casino games** too (Stake's Dice, Limbo, Mines …)? Log each session
-as a **casino play**: the game, what it won or lost, and **Won** or **Lost**
-(see [Casino plays](#casino-plays)).
+as a **casino play**: the game, what it won or lost, and **Won** or **Lost**,
+or just type the site's **balance** before and now and let the app record
+the difference (see [Casino plays](#casino-plays)).
 
 Track your **bankroll** too: a starting figure plus every **deposit and
 withdrawal**, so the current bankroll adds up to the cent, a chart view of it
@@ -166,9 +167,13 @@ rows are never under it.
      [`009_expense_original_currency.sql`](supabase/migrations/009_expense_original_currency.sql)
      (an expense paid in another currency: three columns on `expenses` for
      what was paid, its currency and the rate; it runs after 008, and stops
-     with a message if 008 is missing). Not sure which you have run?
+     with a message if 008 is missing) and
+     [`010_recurring_expenses.sql`](supabase/migrations/010_recurring_expenses.sql)
+     (expenses that repeat every month: two columns on `expenses`; it runs
+     after 008, and stops with a message if 008 is missing). Not sure which
+     you have run?
      [`supabase/check_migrations.sql`](supabase/check_migrations.sql) is a
-     read-only query for the SQL editor that lists 002 to 009 with **yes** or
+     read-only query for the SQL editor that lists 002 to 010 with **yes** or
      **NO** next to each; it changes nothing. Your existing bets are untouched —
      old ones simply have no stake or odds recorded, and 003 gives each the
      status its result implies. Without 006 everything works, except that
@@ -183,7 +188,10 @@ rows are never under it.
      reads and shows everything, and budgets and the currency work, but an
      expense you add or edit waits on the device as **Update needed** (every
      such change names 009's columns): the view says which file to run, and
-     what waits is sent by itself once it has.
+     what waits is sent by itself once it has. Without 010 everything works
+     as before and nothing waits: only **Repeats every month** is missing from
+     the expense sheet, which says in its place that the file needs to run
+     (the app never sends 010's columns before it has seen them).
    - *Upgrading an install people are using?* Run the migrations **before**
      you deploy the new version. Devices still on the old version keep
      working in between: their writes carry no status, and 003 gives them the
@@ -296,7 +304,8 @@ app full before putting anything real in it: two months of a made-up
 person's bets (sixty, with a starting bankroll and a deposit) and everyday
 expenses in Canadian dollars (two cards, some paid in US dollars with their
 rate, a refund, rows read by AI, four budgets with one near its limit and
-one over). It is the same every time, dated back from today, and it replaces
+one over, and subscriptions that repeat every month, one of them still to
+add this month). It is the same every time, dated back from today, and it replaces
 whatever the demo holds (it asks first when there is anything to replace);
 the app then reloads on the view you were on. From there it is ordinary
 data: edit it, add to it, or **Start over**.
@@ -335,6 +344,32 @@ To preview a production build on your LAN without deploying:
 ```bash
 npm run preview        # serves dist/ on your network; open it on your phone
 ```
+
+### Links that open straight into an action
+
+Four addresses open the app on an action, so a home-screen shortcut can
+skip a tap or two (`https://your-site` is where you deployed it):
+
+| Address | Opens |
+|---|---|
+| `https://your-site/?add=expense` | the Expenses view and the expense sheet |
+| `https://your-site/?add=scan` | the expense sheet at **Scan receipt** (choosing the photo still takes a tap: iOS only opens the photo picker on one) |
+| `https://your-site/?add=bet` | the Bets view and the quick add (on the side it would open on anyway) |
+| `https://your-site/?add=casino` | the Bets view and the quick add on **Casino** |
+
+The app acts once it has loaded (after you sign in, if you weren't), then
+takes `?add=…` out of the address, so a reload doesn't open the sheet again.
+Any other value is ignored. On **Android** and desktop Chrome or Edge, a
+long press (or right click) on the installed app's icon offers the first
+three as shortcuts (Add expense, Scan receipt, Add bet).
+
+**iOS ignores those**, but the Shortcuts app does the same: Shortcuts → **+**
+→ Add Action → **Open URLs**, type your site's address with `?add=expense`
+(or `?add=scan`), name it ("Add expense") and add it to the Home Screen, or
+run it from the Action Button or Back Tap. Be aware that **iOS opens such a
+link in Safari, not in the installed app**: Safari keeps its own copy of the
+app, so sign in once in Safari too. What you add there syncs through
+Supabase like on any other device (and waits in Safari if it is offline).
 
 ## Build a native desktop installer (optional)
 
@@ -387,6 +422,10 @@ offline and follow you to other devices:
   it switches back to dollars.
 - **Bankroll** — what it stands at, and a link to the Bankroll dialog.
 - **Default stake** — prefilled in quick add (the floating `+` button, or `T`).
+  While ROI reads "—" because no settled bet has a stake, the ROI card offers
+  **Set a default stake**, which opens Settings with the cursor in this box;
+  once one is set, the card says what new bets get ("New bets get a $25.00
+  stake.").
 - **Monthly loss limit** — a banner appears when the current month's net loss
   reaches 80% of it (amber) and again once it reaches it (red). It never blocks
   logging a bet; dismissing it hides it until the next line is crossed or the
@@ -470,9 +509,12 @@ stake" — the average stake beside the total it is the average of, so the
 header keeps only the small-sample caveat. The ROI percentage is computed
 from the profit and the stake rounded to the cent, as they are shown: a P/L
 of $0.00 is 0.0% in the neutral tone, never "+0.0%" in green from
-floating-point dust. With a range chosen and no bets in it, P/L, ROI and
-the chart say "No bets in this range"; the first-steps copy appears only when
-the account has no bets at all. On a phone the ROI card comes before the
+floating-point dust. When ROI is "—" because no settled bet has a stake,
+its line leads somewhere: **Set a default stake** (it opens Settings on
+that box) or, with one set, "New bets get a $25.00 stake." With a range
+chosen and no bets in it, P/L, ROI and the chart say "No bets in this
+range"; the first-steps copy appears only when the account has no bets at
+all. On a phone the ROI card comes before the
 month card, so the month sits right above the calendar it drives (the
 reading order for the keyboard is unchanged).
 
@@ -567,6 +609,23 @@ optional: the **site** (the last play's, else Stake) and what was
 the sheet as it was, its tags and stake taken from the last *sports* bet, so
 a casino play in between never turns the next bet's sport into "Casino".
 
+**By balance.** Logging every Dice or Limbo play is tedious, so under the
+games a second switch, **Result | Balance**, offers another way: type the
+site's **Balance before** and **Balance now**, and the app records the
+difference as one play. A live line shows it as you type ("Result:
+-$50.00", the colour on the figure only) and one **Save** logs it: the
+difference as its result (up is won, down is lost, level is a push), no
+stake (out of ROI), no odds, the game if one is chosen (optional) and the
+site, with the note "Balance $200.00 → $150.00" ("Saldo …" in Spanish),
+which you can edit later like any note. Both boxes are required and 0 or
+more. The device remembers the last **Balance now** per site and per user
+(never synced, forgotten on sign-out) and starts the next play's **Balance
+before** from it, saying so quietly ("Last balance, Nov 28"); it is only a
+suggestion, so if you deposited or withdrew since, fix it first. The device
+also remembers whether you last used Result or Balance. A draft keeps both
+boxes. **More details** isn't offered by balance: the play is the two
+boxes and its note.
+
 There is no new table or column: a casino play is an ordinary bet with sport
 **Casino** (a bet already tagged "casino" counts too), the game as its bet
 type, the site as its book, no odds, the net result as its amount and what
@@ -583,7 +642,8 @@ backups unchanged. More in `docs/casino-2026-11.md` (Spanish).
 The **Expenses** tab (next to **Bets**, under the header) is for everyday
 spending: a coffee, a taxi, the groceries. It needs migrations 008 and 009
 (see [setup](#1-create-the-supabase-project)); until they have run, the view
-says which one is missing and what you add waits on the device.
+says which one is missing and what you add waits on the device. Expenses that
+repeat every month need 010 as well.
 
 - **An expense** has a date, an amount, a card (or none), a merchant, a
   category (coffee, food & restaurants, groceries, transport, shopping,
@@ -629,6 +689,23 @@ says which one is missing and what you add waits on the device.
 - **Other currencies** — an expense can be paid in a currency that isn't
   yours: pick it next to the amount, and the app converts it (see
   [Other currencies and exchange rates](#other-currencies-and-exchange-rates)).
+- **Expenses that repeat every month** (a subscription, the rent) — tick
+  **Repeats every month** at the bottom of the expense sheet. From the next
+  month on, once its day has come (the 31st is the last day of a shorter
+  month), **Repeats this month** shows above the month's figures, one quiet
+  line each: "Netflix · $15.99 · Nov 15". **Add** opens the sheet filled in
+  from it on that day (amount, card, merchant, category, note; one paid in
+  another currency comes in that currency, with that day's rate), and what
+  you save is that month's expense; the line goes. **Not now** hides the
+  line until next month, on that device only. **Stop** ends the series, with
+  an **Undo**. Nothing is ever added by itself, and only the current month is
+  offered: a month the app wasn't opened in is not filled in afterwards. In
+  the list a small two-arrow mark follows the merchant of the first expense
+  of a series and of each month's one (a screen reader hears "repeats
+  monthly"). Opening one of those, the box is the series': unticking it
+  stops it.
+  Delete this month's one and the line comes back (Not now hides it). It
+  needs migration 010; without it the box isn't there and the sheet says so.
 - **The month** — four figures in one strip: what was spent, what is left of
   the budget, each card's share and the daily average. Under what was spent,
   one line compares it with **the month before**: day for day while the month
@@ -654,6 +731,9 @@ says which one is missing and what you add waits on the device.
   month is heading: "19 days · on pace for $1,685.40", the average over
   every day of the month **plus what is already dated after today** (it is
   spent whatever the pace). Hover it for the figure the average is made of.
+  On the 1st to the 3rd of the month there is no projection yet ("2 days ·
+  too early to project": one shop would be most of the average); it starts
+  on the 4th. The average itself shows from the 1st.
   A past month says "Over 31 days" and projects nothing (the month is what it
   was); a month still to come says it hasn't started. The projection lives
   in that one line: the total above it is always what was actually spent.
@@ -675,7 +755,9 @@ says which one is missing and what you add waits on the device.
   currency (`currency`); the last three are filled for an expense paid in
   another one (what was paid, in what, and the rate) and empty otherwise. They
   were added at the end, so a spreadsheet built on the first nine still reads
-  them where it expects. The bets' CSV is unchanged.
+  them where it expects. Whether an expense repeats is not in the CSV (it has
+  no ids to say which series a row belongs to; the full backup keeps it). The
+  bets' CSV is unchanged.
 
 ### Other currencies and exchange rates
 
@@ -899,7 +981,7 @@ Bettracker/
 ├── scripts/check-rates.mjs     # `npm run check:rates`: that check
 ├── supabase/
 │   ├── schema.sql              # run once in your Supabase project
-│   ├── migrations/             # 001–009, for installs made before each change
+│   ├── migrations/             # 001–010, for installs made before each change
 │   ├── check_migrations.sql    # read-only: which of them this project already has
 │   ├── functions/extract-expenses/  # the Edge Function that reads receipts with Claude (optional)
 │   ├── config.toml             # Supabase CLI settings: that function's gateway JWT check off
@@ -1030,7 +1112,7 @@ Deposits and withdrawals live in `bankroll_moves` (migration 005): `id`
 conflict key, as for bets). The starting bankroll and the unit size are
 settings (`user_settings`, migration 004).
 
-The expenses (migrations 008 and 009) live in three tables, each row with an `id`
+The expenses (migrations 008, 009 and 010) live in three tables, each row with an `id`
 generated on the device, its `user_id`, `created_at` and `updated_at` (the
 conflict key, as for bets). Each table is locked to its user by row-level
 security, and a deleted row stays deleted (007):
@@ -1047,7 +1129,10 @@ security, and a deleted row stays deleted (007):
   one whose card isn't there shows as "No card"), `merchant`, `category` (one
   of the fixed keys: `coffee`, `food`, `groceries`, `transport`, `shopping`,
   `entertainment`, `health`, `home`, `subscriptions`, `travel`, `other`),
-  `note` and `source` (`manual` or `ai`).
+  `note`, `source` (`manual` or `ai`), and `repeats` and `repeat_of`
+  (migration 010: `repeats` is true on the first expense of a series that
+  comes back every month, and `repeat_of` is that expense's id on each later
+  one; no foreign key, so an occurrence can outlive its template).
 - `expense_cards`: `name` (1 to 40 characters), `last4` (4 digits or empty),
   `kind` (`credit` or `debit`) and `archived`.
 - `expense_budgets`: `scope` (`total`, `card` or `category`), `target` (empty
@@ -1085,7 +1170,8 @@ withdrawal, the settings, and the expenses with their cards and budgets:
 "bets", "moves", "settings", "expenses", "expenseCards", "expenseBudgets" }`
 (the expenses' currency is one of the settings, `expenseCurrency`; an expense
 paid in another currency carries its `originalAmount`, `originalCurrency`
-and `fxRate`, which a backup from before them simply lacks). It is
+and `fxRate`, and every expense its `repeats` and `repeatOf`, which a backup
+from before them simply lacks). It is
 offered once all of that has loaded on the device. The expense lists came
 later and are optional, so a backup from before them still restores, and an
 older version of the app reads a new backup and ignores them. **This version

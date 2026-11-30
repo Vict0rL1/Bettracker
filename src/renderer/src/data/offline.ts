@@ -141,6 +141,8 @@ const movesRefusedKey = (userId: string): string => `bettracker:moves-refused:${
 const LAST_USER_KEY = 'bettracker:last-user'
 /** An unfinished form (see data/drafts.ts): the quick add, or the day's form. */
 export const draftKey = (userId: string, slot: 'quick' | 'day'): string => `bettracker:draft-${slot}:${userId}`
+/** The casino balance last typed per site, for the quick add's Balance mode (see data/casinoBalance.ts). */
+export const casinoBalanceKey = (userId: string): string => `bettracker:casino-balance:${userId}`
 /** The imports made on this device, for their Undo (see data/imports.ts). */
 export const importsKey = (userId: string): string => `bettracker:imports:${userId}`
 /** Changes the server confirmed lately, for reads in other windows to lay over what they got (see data/confirmed.ts). */
@@ -156,6 +158,10 @@ export const rowKeys = (userId: string, name: RowTableName) => ({
 })
 /** The card and category the expense sheet last used on this device (see data/expenseLast.ts). */
 export const expenseLastKey = (userId: string): string => `bettracker:expense-last:${userId}`
+/** This database was seen to have migration 010 (see data/migration010.ts). */
+export const db010Key = (userId: string): string => `bettracker:db010:${userId}`
+/** The repeating expenses put off with "Not now" this month on this device (see data/repeatLater.ts). */
+export const repeatLaterKey = (userId: string): string => `bettracker:repeat-later:${userId}`
 /** Settings edits on their way into the queue, one list per window (see useSettings). */
 export const settingsJournalPrefix = (userId: string): string => `bettracker:settings-journal:${userId}:`
 
@@ -475,6 +481,7 @@ export function clearUserData(userId: string): void {
     localStorage.removeItem(movesRefusedKey(userId))
     localStorage.removeItem(draftKey(userId, 'quick'))
     localStorage.removeItem(draftKey(userId, 'day'))
+    localStorage.removeItem(casinoBalanceKey(userId))
     localStorage.removeItem(importsKey(userId))
     localStorage.removeItem(confirmedKey(userId, 'bets'))
     localStorage.removeItem(confirmedKey(userId, 'moves'))
@@ -486,6 +493,8 @@ export function clearUserData(userId: string): void {
       localStorage.removeItem(confirmedKey(userId, name))
     }
     localStorage.removeItem(expenseLastKey(userId))
+    localStorage.removeItem(db010Key(userId))
+    localStorage.removeItem(repeatLaterKey(userId))
     const journals: string[] = []
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)

@@ -169,6 +169,13 @@ export interface Expense {
   category: ExpenseCategory
   note: string
   source: ExpenseSource
+  /**
+   * Migration 010: true on the first expense of a series that repeats every month (the template). false for every
+   * other expense, and for every row read before the database has 010.
+   */
+  repeats: boolean
+  /** Migration 010: on each later expense of a series (an occurrence), the template's id; else null. No FK. */
+  repeatOf: string | null
   createdAt: string
   /** Set by the editing device; the conflict key, as with bets. */
   updatedAt: string
@@ -188,6 +195,13 @@ export interface ExpenseInput {
   category?: string
   note?: string
   source?: ExpenseSource
+  /**
+   * Migration 010's two columns: written only when present (an add or edit made while the app knew the database has
+   * 010). Left out, an add gets the database's defaults (false, null) and an edit leaves them as they are, so an app
+   * whose database is without 010 never names them.
+   */
+  repeats?: boolean
+  repeatOf?: string | null
 }
 
 /** One of the user's cards (table `expense_cards`). Archived cards are hidden from pickers but still name old expenses. */

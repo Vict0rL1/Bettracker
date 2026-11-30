@@ -13,6 +13,7 @@ interface Chain extends PromiseLike<Result> {
   select(columns?: string, opts?: unknown): Chain
   order(column: string): Chain
   range(from: number, to: number): Chain
+  limit(n: number): Chain
   eq(column: string, value: unknown): Chain
   lte(column: string, value: unknown): Chain
   maybeSingle(): Chain
@@ -512,6 +513,43 @@ describe('fake Supabase: the expenses, cards and budgets of migration 008', () =
       migrate('e2e:')
       localStorage.setItem('e2e:migrated-009', '1')
       expect((await fake.from('expenses').insert(usd)).error?.code).toBe('PGRST205')
+    })
+  })
+
+  describe('migration 010: expenses that repeat every month', () => {
+    const noColumn = (c: string) => ({ message: `Could not find the '${c}' column of 'expenses' in the schema cache`, code: 'PGRST204' })
+    const template = { id: 'e1', date: '2026-10-15', amount: 15.99, repeats: true, repeat_of: null, updated_at: at }
+    const up = (with010: boolean): void => {
+      migrate('e2e:')
+      localStorage.setItem('e2e:migrated-008', '1')
+      localStorage.setItem('e2e:migrated-009', '1')
+      if (with010) localStorage.setItem('e2e:migrated-010', '1')
+    }
+
+    it('without it, a write that names either column is refused; a read that selects one is refused as Postgres does; the rest goes through', async () => {
+      const fake = install('e2e:', false)
+      up(false)
+      expect(await fake.from('expenses').insert(template).select()).toMatchObject({ data: null, error: noColumn('repeats'), status: 400 })
+      expect((await fake.from('expenses').insert({ id: 'e2', amount: 4, repeat_of: 'e1', updated_at: at })).error).toEqual(noColumn('repeat_of'))
+      expect((await fake.from('expenses').insert({ id: 'old', amount: 4, updated_at: at }).select()).error).toBeNull()
+      expect((await fake.from('expenses').update({ repeats: false, updated_at: later }).eq('id', 'old').lte('updated_at', later)).error).toEqual(noColumn('repeats'))
+      const probe = await fake.from('expenses').select('id, repeats, repeat_of').limit(1)
+      expect(probe).toMatchObject({ data: null, error: { message: 'column expenses.repeats does not exist', code: '42703' }, status: 400 })
+      // The rows read have neither key.
+      expect((await fake.from('expenses').select('*', { count: 'exact' }).range(0, 999)).data).toEqual([{ id: 'old', amount: 4, created_at: expect.any(String), updated_at: at }])
+    })
+
+    it('with it, the two are columns like the rest, a row written without them reads with the defaults, and the probe answers', async () => {
+      const fake = install('e2e:', false)
+      up(true)
+      expect((await fake.from('expenses').insert(template).select()).data).toMatchObject({ repeats: true, repeat_of: null })
+      expect((await fake.from('expenses').insert({ id: 'e2', date: '2026-11-15', amount: 15.99, repeat_of: 'e1', updated_at: at }).select()).data).toMatchObject({ repeats: false, repeat_of: 'e1' })
+      expect((await fake.from('expenses').insert({ id: 'e3', amount: 4, updated_at: at }).select()).data).toMatchObject({ repeats: false, repeat_of: null })
+      const stopped = await fake.from('expenses').update({ repeats: false, updated_at: later }).eq('id', 'e1').lte('updated_at', later)
+      expect(stopped.data).toMatchObject({ id: 'e1', repeats: false })
+      const probe = await fake.from('expenses').select('id, repeats, repeat_of').limit(1)
+      expect(probe.error).toBeNull()
+      expect(probe.data).toHaveLength(1)
     })
   })
 

@@ -97,6 +97,14 @@ export interface FakeSupabaseConfig {
  *                    and an insert or update that names any of them is
  *                    refused (PGRST204, naming the first), whatever its
  *                    value; deletes go through. It needs 008;
+ *  - `e2e:migrated-010`  unset = the database is missing migration 010
+ *                    (expenses that repeat every month): the expenses table
+ *                    has no `repeats` or `repeat_of`. Reads of it answer rows
+ *                    without those keys, a read that selects either is
+ *                    refused (42703, as Postgres), and an insert or update
+ *                    that names either is refused (PGRST204). With it, a row
+ *                    written without them reads with the defaults (false,
+ *                    null). It needs 008;
  *  - `e2e:lose-answers`  that many more write answers are lost: the write
  *                    lands, and the app hears a failed fetch.
  * A row written without `updated_at` gets the time it was answered, as the
@@ -150,6 +158,10 @@ export function installFakeSupabase(cfg: FakeSupabaseConfig): void {
     ignoreDuplicates: boolean
     /** `.in(column, values)`. */
     within: Record<string, unknown[]>
+    /** A read's `.select(columns)`, when it names them ('*' otherwise). */
+    columns: string
+    /** `.limit(n)`. */
+    limit: number | null
   }
   interface Answer {
     data: unknown
@@ -216,10 +228,16 @@ export function installFakeSupabase(cfg: FakeSupabaseConfig): void {
   const noColumn = (column: string, t: string) => ({ message: `Could not find the '${column}' column of '${t}' in the schema cache`, code: 'PGRST204' })
   /** Before 009 the expenses have no such columns: rows are answered without those keys. */
   const before009 = (name: string): boolean => name === 'expenses' && !flag('migrated-009')
+  // Migration 010's columns of the expenses table.
+  const REPEAT_COLUMNS = ['repeats', 'repeat_of']
+  const before010 = (name: string): boolean => name === 'expenses' && !flag('migrated-010')
+  const noSelectColumn = (column: string, t: string) => ({ message: `column ${t}.${column} does not exist`, code: '42703' })
+  /** A row as the database holds it: without the columns of a migration it lacks; with 010, its defaults. */
   const shown = (name: string, row: Row): Row => {
-    if (!before009(name)) return row
-    const out: Row = {}
-    for (const k of Object.keys(row)) if (!ORIGINAL_COLUMNS.includes(k)) out[k] = row[k]
+    if (name !== 'expenses') return row
+    const gone = [...(before009(name) ? ORIGINAL_COLUMNS : []), ...(before010(name) ? REPEAT_COLUMNS : [])]
+    const out: Row = before010(name) ? {} : { repeats: false, repeat_of: null }
+    for (const k of Object.keys(row)) if (!gone.includes(k)) out[k] = row[k]
     return out
   }
   const stamp = (row: Row): Row => ({ created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...row })
@@ -297,14 +315,17 @@ export function installFakeSupabase(cfg: FakeSupabaseConfig): void {
   // The bets and the deposits and withdrawals answer the same requests.
   function table(name: string, constraint: string, q: Query): Answer {
     const out = tableAnswer(name, constraint, q)
-    if (!before009(name) || out.data === null || out.data === undefined) return out
-    // The rows as a database without 009 holds them.
+    if (name !== 'expenses' || out.data === null || out.data === undefined) return out
+    // The rows as the database holds them (without 009's or 010's columns while it lacks them).
     return { ...out, data: Array.isArray(out.data) ? (out.data as Row[]).map((r) => shown(name, r)) : shown(name, out.data as Row) }
   }
 
   function tableAnswer(name: string, constraint: string, q: Query): Answer {
     const all = read<Row[]>(name, [])
     if (q.action === 'select') {
+      // Before 010, a read that names one of its columns is refused (Postgres checks the names).
+      const unknown = before010(name) ? REPEAT_COLUMNS.find((c) => q.columns.split(',').some((k) => k.trim() === c)) : undefined
+      if (unknown) return { data: null, error: noSelectColumn(unknown, 'expenses') }
       if (q.eq.id !== undefined) return { data: all.find((r) => r.id === q.eq.id) ?? null, error: null }
       if (Object.keys(q.within).length > 0) return { data: all.filter((r) => matches(r, q)), error: null }
       // A lookup by other columns (a budget by its scope and target): the row, as `.maybeSingle()` asks for.
@@ -314,7 +335,7 @@ export function installFakeSupabase(cfg: FakeSupabaseConfig): void {
       const cap = maxRows()
       const end = q.range ? q.range[1] + 1 : all.length
       const page = all.slice(q.range ? q.range[0] : 0, cap > 0 ? Math.min(end, (q.range ? q.range[0] : 0) + cap) : end)
-      return { data: page, error: null, count: all.length }
+      return { data: q.limit !== null ? page.slice(0, q.limit) : page, error: null, count: all.length }
     }
     if (q.action === 'delete') {
       const kept = all.filter((r) => !matches(r, q))
@@ -326,6 +347,11 @@ export function installFakeSupabase(cfg: FakeSupabaseConfig): void {
     // Before 009, a write that names one of its columns is refused whatever the value (PostgREST checks the names first).
     if (before009(name) && (q.action === 'insert' || q.action === 'update') && typeof q.payload === 'object' && q.payload !== null) {
       const named = ORIGINAL_COLUMNS.find((c) => c in (q.payload as Row))
+      if (named) return { data: null, error: noColumn(named, 'expenses') }
+    }
+    // Before 010 the same for its two.
+    if (before010(name) && (q.action === 'insert' || q.action === 'update') && typeof q.payload === 'object' && q.payload !== null) {
+      const named = REPEAT_COLUMNS.find((c) => c in (q.payload as Row))
       if (named) return { data: null, error: noColumn(named, 'expenses') }
     }
     if (q.action === 'insert') {
@@ -366,7 +392,7 @@ export function installFakeSupabase(cfg: FakeSupabaseConfig): void {
     return { data: null, error: unmodelled(name + ' ' + q.action) }
   }
 
-  const STATUS: Record<string, number> = { '22007': 400, '23505': 409, PGRST204: 400, PGRST205: 404, FAKE: 501 }
+  const STATUS: Record<string, number> = { '22007': 400, '23505': 409, '42703': 400, PGRST204: 400, PGRST205: 404, FAKE: 501 }
   function answer(q: Query): Answer {
     const out = respond(q)
     return { ...out, status: out.error ? (out.status ?? STATUS[out.error.code] ?? 400) : q.action === 'insert' ? 201 : 200 }
@@ -427,10 +453,18 @@ export function installFakeSupabase(cfg: FakeSupabaseConfig): void {
   }
 
   function from(tableName: string) {
-    const q: Query = { table: tableName, action: 'select', payload: null, eq: {}, lte: undefined, lteSet: false, range: null, ignoreDuplicates: false, within: {} }
+    const q: Query = { table: tableName, action: 'select', payload: null, eq: {}, lte: undefined, lteSet: false, range: null, ignoreDuplicates: false, within: {}, columns: '*', limit: null }
     const chain = {
-      select: () => chain,
+      select(columns?: string) {
+        // A read's columns (after an insert or update, `.select()` only asks for the row back).
+        if (q.action === 'select' && typeof columns === 'string') q.columns = columns
+        return chain
+      },
       order: () => chain,
+      limit(n: number) {
+        q.limit = n
+        return chain
+      },
       range(fromRow: number, toRow: number) {
         q.range = [fromRow, toRow]
         return chain

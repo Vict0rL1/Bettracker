@@ -14,11 +14,6 @@ const pad = (n: number): string => String(n).padStart(2, '0')
 const now = new Date()
 const dateOf = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 const TODAY = dateOf(now)
-/** Today's day number and the month's days: the average divides by the first, the projection multiplies by the second. */
-const DAY = now.getDate()
-const DAYS = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
-/** Last month's last day. */
-const LAST = new Date(now.getFullYear(), now.getMonth(), 0)
 const money = (n: number): string => `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const days = (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`
 const dias = (n: number): string => `${n} ${n === 1 ? 'día' : 'días'}`
@@ -34,14 +29,24 @@ const OFFLINE_LINE = 'Your expenses load once this device is online.'
 const pace = (page: Page) => page.locator('.spend-pace-card')
 
 test('the daily average says the days it is over and where the month is heading; an expense dated ahead is in the total and the projection, never the average; a past month says its days and projects nothing', async ({ page }) => {
-  // DAY × $10 today: the average is $10.00 to the cent. $100 on the month's last day (when that is still to come) is
-  // in the total and the projection as it stands, not in the average. Last month: 2 × its days on its 1st.
-  const ahead = DAY < DAYS ? 100 : 0
+  // A fixed day, the 17th of a 30-day month: the projection starts on the 4th (lib/spend.ts PACE_MIN_DAYS), and a
+  // run on the 1st to the 3rd of a real month must not fail here (the first days have their own test below).
+  const now = new Date(2026, 10, 17, 12, 0, 0)
+  await page.clock.setFixedTime(now)
+  const TODAY = dateOf(now)
+  /** Today's day number and the month's days: the average divides by the first, the projection multiplies by the second. */
+  const DAY = now.getDate()
+  const DAYS = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
+  /** Last month's last day. */
+  const LAST = new Date(now.getFullYear(), now.getMonth(), 0)
+  // DAY × $10 today: the average is $10.00 to the cent. $100 on the month's last day (still to come) is in the total
+  // and the projection as it stands, not in the average. Last month: 2 × its days on its 1st.
+  const ahead = 100
   const rows = [
     expense({ id: id(1), date: TODAY, amount: DAY * 10, cardId: CARD_A, category: 'groceries', merchant: 'Metro' }),
     expense({ id: id(3), date: dateOf(new Date(LAST.getFullYear(), LAST.getMonth(), 1)), amount: LAST.getDate() * 2, category: 'food', merchant: 'Cena' })
   ]
-  if (ahead) rows.push(expense({ id: id(2), date: dateOf(new Date(now.getFullYear(), now.getMonth(), DAYS)), amount: ahead, category: 'home', merchant: 'Rent' }))
+  rows.push(expense({ id: id(2), date: dateOf(new Date(now.getFullYear(), now.getMonth(), DAYS)), amount: ahead, category: 'home', merchant: 'Rent' }))
   await boot(page, { view: 'expenses', cards: [cardA], expenses: rows, budgets: [], settings: {} })
 
   await expect(page.locator('.spend-total')).toHaveText(money(DAY * 10 + ahead))
@@ -82,6 +87,35 @@ test('the daily average says the days it is over and where the month is heading;
   await expect(page.locator('.budgets-card.is-compact .budget-empty')).toHaveText('No budget set')
   expect((await page.locator('.budget-empty').boundingBox())?.height).toBeLessThan(40)
   expect((await page.locator('.spend-chart-card .chart-empty').boundingBox())?.height).toBeGreaterThanOrEqual(200)
+})
+
+test('the first three days of a month show the average but project nothing yet; the 4th projects', async ({ page }) => {
+  // Clocks fixed at the 2nd, then the 4th, of November 2026 (30 days). $90 on the 1st, $100 of rent dated the 30th.
+  const rows = [
+    expense({ id: id(1), date: '2026-11-01', amount: 90, category: 'groceries', merchant: 'Metro' }),
+    expense({ id: id(2), date: '2026-11-30', amount: 100, category: 'home', merchant: 'Rent' })
+  ]
+  await page.clock.setFixedTime(new Date(2026, 10, 2, 12, 0, 0))
+  await boot(page, { view: 'expenses', expenses: rows, cards: [], budgets: [], settings: {} })
+  const sub = pace(page).locator('.spend-pace-sub')
+  await expect(pace(page).locator('.spend-pace')).toHaveText('$45.00')
+  await expect(sub.locator('> span')).toHaveText(['2 days', 'too early to project'])
+  await expect(sub).not.toContainText('on pace')
+  // What the average is of, as on any day.
+  await expect(sub).toHaveAttribute('title', 'Through Nov 2, 2026: $90.00')
+
+  await menu(page, '.lang-btn')
+  await expect(sub.locator('> span')).toHaveText(['2 días', 'aún es pronto para proyectar'])
+  await page.keyboard.press('Escape')
+  await menu(page, '.lang-btn')
+  await page.keyboard.press('Escape')
+
+  // The 4th: the average over four days and the projection, the rent ahead included.
+  await page.clock.setFixedTime(new Date(2026, 10, 4, 12, 0, 0))
+  await page.reload()
+  await page.waitForSelector('.exp-bar')
+  await expect(pace(page).locator('.spend-pace')).toHaveText('$22.50')
+  await expect(sub.locator('> span')).toHaveText(['4 days', 'on pace for $775.00'])
 })
 
 test('before the expenses have loaded nothing reads as a zero: dashes and the reason, offline and while loading', async ({ page }) => {
