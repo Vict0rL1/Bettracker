@@ -2989,6 +2989,50 @@ tr.is-pending td:first-child {
   color: var(--text-2);
 }
 
+/* ROI "—" for want of stakes: where that leads. A text button in the line's
+   own size (ink-2, a quiet underline), or the stake new bets will get. */
+.roi-stake-btn {
+  padding: 2px 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color var(--dur-hover) var(--ease-out);
+}
+
+@media (hover: hover) {
+  .roi-stake-btn:hover {
+    color: var(--text);
+  }
+}
+
+.roi-stake-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.roi-stake-set {
+  color: var(--text-2);
+}
+
+@media (max-width: 640px) {
+  /* A finger tall without making the line taller: the margins give the
+     extra height back to the line. */
+  .roi-stake-btn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-block: -14px;
+  }
+}
+
 /* ---------- quick add ---------- */
 /* The one add button, on every screen size: the open view's sheet. Under the
    open menu (45) and a dialog's shade (50), which it must never cover; App
@@ -3141,9 +3185,77 @@ tr.is-pending td:first-child {
   cursor: default;
 }
 
+/* Result | Balance: how a casino play is logged. A compact track under the
+   games, the chosen one raised, as Sports | Casino. */
+.quick-casino-mode {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+
+.quick-casino-mode .scope-btn {
+  height: auto;
+  min-height: 32px;
+  padding: 0 12px;
+}
+
+/* By balance: the two boxes side by side. Their labels take one line each,
+   so no room is kept for a second (as the Stake / Odds row does), and none
+   above the site either. */
+.quick-balance {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.quick-balance-site .field-label {
+  min-height: 0;
+}
+
+/* The site's last balance, said quietly under "Balance before". */
+.quick-balance-last {
+  font-size: var(--fs-sm);
+  line-height: 16px;
+  color: var(--text-3);
+}
+
+/* The live result: the words quiet, the figure in its money tone (none
+   until both boxes read). */
+.quick-balance-result {
+  margin: 0;
+  font-size: var(--fs-md);
+  color: var(--text-2);
+}
+
+.quick-balance-figure {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.quick-balance-figure.win {
+  color: var(--green);
+}
+
+.quick-balance-figure.loss {
+  color: var(--red);
+}
+
+.quick-balance-figure.flat {
+  color: var(--text-3);
+}
+
+/* One Save, the width of the sheet, as the result buttons it stands for. */
+.quick-balance-save {
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
+}
+
 @media (max-width: 640px) {
   /* Thumb-sized on a phone. */
   .quick-kind .scope-btn,
+  .quick-casino-mode .scope-btn,
   .quick-game-chip {
     min-height: 44px;
   }

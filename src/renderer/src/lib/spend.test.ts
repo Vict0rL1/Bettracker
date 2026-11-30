@@ -24,6 +24,7 @@ import {
   monthSpend,
   NO_CARD,
   pace,
+  PACE_MIN_DAYS,
   SERIES_INKS,
   spendChartData,
   totalBudget,
@@ -110,10 +111,26 @@ describe('pace', () => {
 
   it('an expense dated after today is not in the average, and goes into the projection as it stands', () => {
     const rows = [exp({ date: '2026-11-01', amount: 40 }), exp({ date: '2026-11-30', amount: 1500 })]
-    expect(pace(rows, NOV, '2026-11-02')).toEqual({ daysCounted: 2, counted: 40, dailyAverage: 20, projected: 2100, state: 'current' })
+    expect(pace(rows, NOV, '2026-11-04')).toEqual({ daysCounted: 4, counted: 40, dailyAverage: 10, projected: 1800, state: 'current' })
     // Today itself counts; another month never does.
-    const more = [...rows, exp({ date: '2026-11-02', amount: 10 }), exp({ date: '2026-10-31', amount: 999 })]
-    expect(pace(more, NOV, '2026-11-02')).toMatchObject({ counted: 50, dailyAverage: 25, projected: 2250 })
+    const more = [...rows, exp({ date: '2026-11-04', amount: 10 }), exp({ date: '2026-10-31', amount: 999 })]
+    expect(pace(more, NOV, '2026-11-04')).toMatchObject({ counted: 50, dailyAverage: 12.5, projected: 1875 })
+  })
+
+  it('projects nothing before day PACE_MIN_DAYS (4) of the current month; the average shows from day 1', () => {
+    expect(PACE_MIN_DAYS).toBe(4)
+    const rows = [exp({ date: '2026-11-01', amount: 90 }), exp({ date: '2026-11-30', amount: 1500 })]
+    // Day 1: the average is the day's net, and nothing is projected.
+    expect(pace(rows, NOV, '2026-11-01')).toEqual({ daysCounted: 1, counted: 90, dailyAverage: 90, projected: null, state: 'current' })
+    // Day 3: still too early.
+    expect(pace(rows, NOV, '2026-11-03')).toEqual({ daysCounted: 3, counted: 90, dailyAverage: 30, projected: null, state: 'current' })
+    // Day 4: the projection, as on any later day (what is dated ahead included).
+    expect(pace(rows, NOV, '2026-11-04')).toEqual({ daysCounted: 4, counted: 90, dailyAverage: 22.5, projected: 2175, state: 'current' })
+    // An empty month too: the average is a real 0 from day 1; the projection waits.
+    expect(pace([], NOV, '2026-11-02')).toMatchObject({ dailyAverage: 0, projected: null })
+    expect(pace([], NOV, '2026-11-04')).toMatchObject({ dailyAverage: 0, projected: 0 })
+    // A past month never projects, whatever today's day.
+    expect(pace(rows, { year: 2026, month: 9 }, '2026-11-02').projected).toBeNull()
   })
 
   it('a past month: the average over all its days, no projection', () => {
@@ -128,8 +145,10 @@ describe('pace', () => {
   })
 
   it('rounds to the cent, adding in cents', () => {
-    expect(pace([exp({ date: '2026-11-01', amount: 10 })], NOV, '2026-11-03')).toMatchObject({ dailyAverage: 3.33, projected: 100 })
-    expect(pace([exp({ date: '2026-11-01', amount: 0.1 }), exp({ date: '2026-11-02', amount: 0.2 })], NOV, '2026-11-03')).toMatchObject({ counted: 0.3, dailyAverage: 0.1, projected: 3 })
+    expect(pace([exp({ date: '2026-11-01', amount: 10 })], NOV, '2026-11-03')).toMatchObject({ dailyAverage: 3.33 })
+    expect(pace([exp({ date: '2026-11-01', amount: 10 })], NOV, '2026-11-07')).toMatchObject({ dailyAverage: 1.43, projected: 42.86 })
+    expect(pace([exp({ date: '2026-11-01', amount: 0.1 }), exp({ date: '2026-11-02', amount: 0.2 })], NOV, '2026-11-03')).toMatchObject({ counted: 0.3, dailyAverage: 0.1 })
+    expect(pace([exp({ date: '2026-11-01', amount: 0.1 }), exp({ date: '2026-11-02', amount: 0.2 })], NOV, '2026-11-06')).toMatchObject({ counted: 0.3, dailyAverage: 0.05, projected: 1.5 })
   })
 
   it('a refund dated ahead lowers the projection, never the average; an empty month is 0 over the days so far', () => {

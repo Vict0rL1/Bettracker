@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { bet } from '../test-utils'
 import {
+  balanceInput,
+  balanceNote,
+  balanceProblem,
+  balanceResult,
+  balanceStatus,
+  balanceValues,
   betTags,
   CASINO_GAMES,
+  CASINO_MODES,
   CASINO_SPORT,
   canonicalGame,
   casinoAmountProblem,
@@ -14,6 +21,7 @@ import {
   wageredProblem,
   type CasinoFields
 } from './casino'
+import { en, es } from './strings'
 import { normalizeInput } from './validate'
 
 describe('isCasino', () => {
@@ -129,5 +137,81 @@ describe('casinoValues', () => {
     ]
     expect(casinoValues(bets, 'betType')).toEqual(['Limbo', 'Wheel'])
     expect(casinoValues(bets, 'book')).toEqual(['Roobet', 'Stake'])
+  })
+})
+
+describe('casino plays by balance', () => {
+  it('two modes, Result first', () => {
+    expect(CASINO_MODES).toEqual(['result', 'balance'])
+  })
+
+  it('each box is required, a number of 0 or more, up to the amount cap', () => {
+    expect(balanceProblem('')).toEqual({ key: 'field.balanceRequired' })
+    expect(balanceProblem('   ')).toEqual({ key: 'field.balanceRequired' })
+    expect(balanceProblem('-1')).toEqual({ key: 'field.balanceInvalid' })
+    expect(balanceProblem('abc')).toEqual({ key: 'field.balanceInvalid' })
+    expect(balanceProblem('100000001')).toEqual({ key: 'field.tooBig' })
+    // 0 is a balance: everything was lost, or nothing was there yet.
+    expect(balanceProblem('0')).toBeNull()
+    expect(balanceProblem('200.50')).toBeNull()
+    expect(balanceProblem('100000000')).toBeNull()
+  })
+
+  it('the result is now − before in cents, null while a box has a problem', () => {
+    expect(balanceResult({ before: '200', now: '150' })).toBe(-50)
+    expect(balanceResult({ before: '150', now: '200.5' })).toBe(50.5)
+    expect(balanceResult({ before: '100', now: '100.00' })).toBe(0)
+    // Cents, never floating-point dust: 0.3 − 0.1 is 0.2, not 0.19999999999999998.
+    expect(balanceResult({ before: '0.1', now: '0.3' })).toBe(0.2)
+    expect(balanceResult({ before: '10.10', now: '10.30' })).toBe(0.2)
+    // Each box rounded to the cent first, as shown.
+    expect(balanceResult({ before: '10.004', now: '10.006' })).toBe(0.01)
+    expect(balanceResult({ before: '', now: '150' })).toBeNull()
+    expect(balanceResult({ before: '200', now: '-5' })).toBeNull()
+    expect(balanceValues({ before: '200.005', now: '0' })).toEqual({ before: 200.01, now: 0 })
+    expect(balanceValues({ before: 'x', now: '0' })).toBeNull()
+  })
+
+  it('the status follows the sign: up is won, down is lost, level is a push', () => {
+    expect(balanceStatus(0.01)).toBe('won')
+    expect(balanceStatus(-0.01)).toBe('lost')
+    expect(balanceStatus(0)).toBe('push')
+  })
+
+  it('the note says both balances with the app’s dollar formatter, in either language', () => {
+    expect(balanceNote(200, 150, en['casino.balanceNote'])).toBe('Balance $200.00 → $150.00')
+    expect(balanceNote(1234.5, 0, es['casino.balanceNote'])).toBe('Saldo $1,234.50 → $0.00')
+    // A "$" in the money is never read as a replacement pattern ("$&" would be the match).
+    expect(balanceNote(0, 5, '{before}|{now}')).toBe('$0.00|$5.00')
+  })
+
+  it('is a casino play with the difference as its result, its status from the sign, no stake and no odds', () => {
+    const note = 'Balance $200.00 → $150.00'
+    expect(balanceInput('2026-11-28', { game: 'dice', site: 'Stake' }, { before: '200', now: '150' }, note)).toEqual({
+      date: '2026-11-28',
+      status: 'lost',
+      amount: -50,
+      stake: null,
+      odds: null,
+      closingOdds: null,
+      note,
+      sport: 'Casino',
+      book: 'Stake',
+      betType: 'Dice'
+    })
+    expect(balanceInput('2026-11-28', { game: '', site: 'Stake' }, { before: '150', now: '175.25' }, '')).toMatchObject({ status: 'won', amount: 25.25, betType: '' })
+    expect(balanceInput('2026-11-28', { game: 'Limbo', site: 'Stake' }, { before: '80', now: '80' }, '')).toMatchObject({ status: 'push', amount: 0 })
+  })
+
+  it('is stored as it is: the writer’s checks agree, a push included', () => {
+    for (const [before, now, status, amount] of [
+      ['200', '150', 'lost', -50],
+      ['150', '200', 'won', 50],
+      ['75.5', '75.50', 'push', 0],
+      ['20', '0', 'lost', -20]
+    ] as const) {
+      const input = balanceInput('2026-11-28', { game: 'Mines', site: 'Stake' }, { before, now }, 'Balance')
+      expect(normalizeInput(input), `${before} → ${now}`).toMatchObject({ status, amount, stake: null, odds: null, sport: 'Casino', book: 'Stake', betType: 'Mines', note: 'Balance' })
+    }
   })
 })

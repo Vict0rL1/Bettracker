@@ -1,5 +1,5 @@
 import { isBetStatus, type BetStatus } from '../../../shared/types'
-import type { CasinoFields, QuickKind } from '../lib/casino'
+import type { BalanceFields, CasinoFields, CasinoMode, QuickKind } from '../lib/casino'
 import { draftKey } from './offline'
 
 /**
@@ -32,6 +32,10 @@ export interface QuickDraft {
   kind?: QuickKind
   /** The casino side, as typed (see lib/casino.ts): none in a draft from before casino plays. */
   casino?: CasinoFields
+  /** How the casino side was being logged: none (a draft from before Balance) is this device's choice. */
+  casinoMode?: CasinoMode
+  /** The casino side's two balance boxes, as typed: none in a draft from before Balance. */
+  balance?: BalanceFields
 }
 
 /** The day's form: a new bet for `date`, or the edit of `editingId`. */
@@ -56,6 +60,7 @@ export const MAX_DAY_DRAFTS = 20
 
 const QUICK_FIELDS = ['stake', 'odds', 'sport', 'book', 'betType', 'profit'] as const
 const CASINO_FIELDS = ['game', 'amount', 'site', 'wagered'] as const
+const BALANCE_FIELDS = ['before', 'now'] as const
 const DAY_FIELDS = ['savedAt', 'date', 'amount', 'stake', 'odds', 'closing', 'note', 'sport', 'book', 'betType'] as const
 
 const memory = new Map<string, unknown>()
@@ -69,7 +74,9 @@ const validQuick = (raw: unknown): QuickDraft | null =>
   hasStrings(raw, QUICK_FIELDS) &&
   (raw.date === undefined || typeof raw.date === 'string') &&
   (raw.kind === undefined || raw.kind === 'sports' || raw.kind === 'casino') &&
-  (raw.casino === undefined || (isRecord(raw.casino) && hasStrings(raw.casino, CASINO_FIELDS)))
+  (raw.casino === undefined || (isRecord(raw.casino) && hasStrings(raw.casino, CASINO_FIELDS))) &&
+  (raw.casinoMode === undefined || raw.casinoMode === 'result' || raw.casinoMode === 'balance') &&
+  (raw.balance === undefined || (isRecord(raw.balance) && hasStrings(raw.balance, BALANCE_FIELDS)))
     ? (raw as unknown as QuickDraft)
     : null
 

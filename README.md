@@ -16,8 +16,9 @@ without a stake still count toward P/L and win rate, and the app tells you how
 many are missing one instead of quietly guessing.
 
 Play **casino games** too (Stake's Dice, Limbo, Mines …)? Log each session
-as a **casino play**: the game, what it won or lost, and **Won** or **Lost**
-(see [Casino plays](#casino-plays)).
+as a **casino play**: the game, what it won or lost, and **Won** or **Lost**,
+or just type the site's **balance** before and now and let the app record
+the difference (see [Casino plays](#casino-plays)).
 
 Track your **bankroll** too: a starting figure plus every **deposit and
 withdrawal**, so the current bankroll adds up to the cent, a chart view of it
@@ -336,6 +337,32 @@ To preview a production build on your LAN without deploying:
 npm run preview        # serves dist/ on your network; open it on your phone
 ```
 
+### Links that open straight into an action
+
+Four addresses open the app on an action, so a home-screen shortcut can
+skip a tap or two (`https://your-site` is where you deployed it):
+
+| Address | Opens |
+|---|---|
+| `https://your-site/?add=expense` | the Expenses view and the expense sheet |
+| `https://your-site/?add=scan` | the expense sheet at **Scan receipt** (choosing the photo still takes a tap: iOS only opens the photo picker on one) |
+| `https://your-site/?add=bet` | the Bets view and the quick add (on the side it would open on anyway) |
+| `https://your-site/?add=casino` | the Bets view and the quick add on **Casino** |
+
+The app acts once it has loaded (after you sign in, if you weren't), then
+takes `?add=…` out of the address, so a reload doesn't open the sheet again.
+Any other value is ignored. On **Android** and desktop Chrome or Edge, a
+long press (or right click) on the installed app's icon offers the first
+three as shortcuts (Add expense, Scan receipt, Add bet).
+
+**iOS ignores those**, but the Shortcuts app does the same: Shortcuts → **+**
+→ Add Action → **Open URLs**, type your site's address with `?add=expense`
+(or `?add=scan`), name it ("Add expense") and add it to the Home Screen, or
+run it from the Action Button or Back Tap. Be aware that **iOS opens such a
+link in Safari, not in the installed app**: Safari keeps its own copy of the
+app, so sign in once in Safari too. What you add there syncs through
+Supabase like on any other device (and waits in Safari if it is offline).
+
 ## Build a native desktop installer (optional)
 
 ```bash
@@ -387,6 +414,10 @@ offline and follow you to other devices:
   it switches back to dollars.
 - **Bankroll** — what it stands at, and a link to the Bankroll dialog.
 - **Default stake** — prefilled in quick add (the floating `+` button, or `T`).
+  While ROI reads "—" because no settled bet has a stake, the ROI card offers
+  **Set a default stake**, which opens Settings with the cursor in this box;
+  once one is set, the card says what new bets get ("New bets get a $25.00
+  stake.").
 - **Monthly loss limit** — a banner appears when the current month's net loss
   reaches 80% of it (amber) and again once it reaches it (red). It never blocks
   logging a bet; dismissing it hides it until the next line is crossed or the
@@ -470,9 +501,12 @@ stake" — the average stake beside the total it is the average of, so the
 header keeps only the small-sample caveat. The ROI percentage is computed
 from the profit and the stake rounded to the cent, as they are shown: a P/L
 of $0.00 is 0.0% in the neutral tone, never "+0.0%" in green from
-floating-point dust. With a range chosen and no bets in it, P/L, ROI and
-the chart say "No bets in this range"; the first-steps copy appears only when
-the account has no bets at all. On a phone the ROI card comes before the
+floating-point dust. When ROI is "—" because no settled bet has a stake,
+its line leads somewhere: **Set a default stake** (it opens Settings on
+that box) or, with one set, "New bets get a $25.00 stake." With a range
+chosen and no bets in it, P/L, ROI and the chart say "No bets in this
+range"; the first-steps copy appears only when the account has no bets at
+all. On a phone the ROI card comes before the
 month card, so the month sits right above the calendar it drives (the
 reading order for the keyboard is unchanged).
 
@@ -567,6 +601,23 @@ optional: the **site** (the last play's, else Stake) and what was
 the sheet as it was, its tags and stake taken from the last *sports* bet, so
 a casino play in between never turns the next bet's sport into "Casino".
 
+**By balance.** Logging every Dice or Limbo play is tedious, so under the
+games a second switch, **Result | Balance**, offers another way: type the
+site's **Balance before** and **Balance now**, and the app records the
+difference as one play. A live line shows it as you type ("Result:
+-$50.00", the colour on the figure only) and one **Save** logs it: the
+difference as its result (up is won, down is lost, level is a push), no
+stake (out of ROI), no odds, the game if one is chosen (optional) and the
+site, with the note "Balance $200.00 → $150.00" ("Saldo …" in Spanish),
+which you can edit later like any note. Both boxes are required and 0 or
+more. The device remembers the last **Balance now** per site and per user
+(never synced, forgotten on sign-out) and starts the next play's **Balance
+before** from it, saying so quietly ("Last balance, Nov 28"); it is only a
+suggestion, so if you deposited or withdrew since, fix it first. The device
+also remembers whether you last used Result or Balance. A draft keeps both
+boxes. **More details** isn't offered by balance: the play is the two
+boxes and its note.
+
 There is no new table or column: a casino play is an ordinary bet with sport
 **Casino** (a bet already tagged "casino" counts too), the game as its bet
 type, the site as its book, no odds, the net result as its amount and what
@@ -654,6 +705,9 @@ says which one is missing and what you add waits on the device.
   month is heading: "19 days · on pace for $1,685.40", the average over
   every day of the month **plus what is already dated after today** (it is
   spent whatever the pace). Hover it for the figure the average is made of.
+  On the 1st to the 3rd of the month there is no projection yet ("2 days ·
+  too early to project": one shop would be most of the average); it starts
+  on the 4th. The average itself shows from the 1st.
   A past month says "Over 31 days" and projects nothing (the month is what it
   was); a month still to come says it hasn't started. The projection lives
   in that one line: the total above it is always what was actually spent.

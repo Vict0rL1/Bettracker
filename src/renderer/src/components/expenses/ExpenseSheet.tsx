@@ -57,6 +57,8 @@ export interface ExpenseSheetProps {
   /** The demo build: the image never leaves the device. */
   demo: boolean
   scanBlocked: ScanBlocked
+  /** Open a new expense at the scan stage (a ?add=scan link); the file picker still waits for a tap (iOS needs one). */
+  startAt?: 'scan'
   extract: (image: PreparedImage, signal: AbortSignal) => Promise<ExtractOutcome>
   /** Resolve once queued; throw when refused (the sheet stays open, saying why). */
   onAdd: (input: ExpenseInput) => Promise<void>
@@ -110,8 +112,9 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
   const convertedRef = useRef<HTMLInputElement>(null)
   const dateRef = useRef<HTMLInputElement>(null)
 
-  // Always the form first: its Scan receipt (or an image pasted or dropped) moves on to the scan.
-  const [stage, setStage] = useState<Stage>('form')
+  // The form first, its Scan receipt (or an image pasted or dropped) moving on to the scan; a new one opened for
+  // scanning (startAt) starts there.
+  const [stage, setStage] = useState<Stage>(() => (p.startAt === 'scan' && !editing ? 'scan' : 'form'))
   // Back from "Add card": what was typed, with the card added chosen.
   const [d, setD] = useState<ExpenseDraft>(() =>
     p.draft

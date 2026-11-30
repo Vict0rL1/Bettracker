@@ -46,6 +46,10 @@ interface HeroProps {
   onPrev: () => void
   onNext: () => void
   onResetMonth: () => void
+  /** Settings' default stake (null: none), or undefined until the settings have loaded. */
+  defaultStake?: number | null
+  /** Opens Settings at the default-stake box. */
+  onSetDefaultStake?: () => void
 }
 
 const tone = (n: number): string => (n > 0 ? 'win' : n < 0 ? 'loss' : 'flat')
@@ -182,7 +186,7 @@ export function KeyStats({ lifetime, rangeName, hasBets, bankroll, offline, open
 }
 
 /** The month (navigable on its own) and ROI over the range. */
-export default function HeroStats({ bets, lifetime, rangeName, ym, onPrev, onNext, onResetMonth }: HeroProps) {
+export default function HeroStats({ bets, lifetime, rangeName, ym, onPrev, onNext, onResetMonth, defaultStake, onSetDefaultStake }: HeroProps) {
   const { t, tn } = useLang()
   const money = useMoney()
   const month = useMemo(() => summarize(forMonth(bets, ym)), [bets, ym])
@@ -218,6 +222,20 @@ export default function HeroStats({ bets, lifetime, rangeName, ym, onPrev, onNex
       : lifetime.bets === 0 && rangeName !== null
         ? t('hero.noBetsRange')
         : t('hero.roiNone')
+
+  // "—" because no settled bet has a stake: where that leads. With no default stake, a way to set one; with one, what
+  // new bets will get (in dollars, as the box it is typed in). Nothing until the settings have loaded.
+  const noStakes = roi === null && bets.length > 0 && !(lifetime.bets === 0 && rangeName !== null)
+  const stakeTip =
+    !noStakes || defaultStake === undefined ? null : defaultStake === null ? (
+      onSetDefaultStake && (
+        <button type="button" className="roi-stake-btn" onClick={onSetDefaultStake}>
+          {t('hero.roiSetStake')}
+        </button>
+      )
+    ) : (
+      <span className="roi-stake-set">{t('hero.roiStakeSet', { amount: fmtMoneyPlain(defaultStake) })}</span>
+    )
 
   return (
     <section className="hero hero-2">
@@ -263,6 +281,12 @@ export default function HeroStats({ bets, lifetime, rangeName, ym, onPrev, onNex
         </div>
         <div className="stat-sub">
           {roiSub}
+          {stakeTip && (
+            <>
+              <br />
+              {stakeTip}
+            </>
+          )}
           {bonus.count > 0 && (
             <>
               <br />

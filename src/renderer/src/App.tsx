@@ -104,6 +104,8 @@ import type { PreparedImage } from './lib/scanImageDom'
 import { cardBudget, monthSpend } from './lib/spend'
 import { budgetId } from './lib/stableId'
 import { loadView, saveView, type AppView } from './lib/view'
+import { intentView, settleIntent, startIntent, type AddIntent } from './lib/intent'
+import type { QuickKind } from './lib/casino'
 
 // The expenses' screens, Recharts with them, load only when the Expenses view
 // (or one of its sheets) opens: the bets' first paint never waits for them.
@@ -112,7 +114,7 @@ const ExpenseSheet = lazy(() => import('./components/expenses/ExpenseSheet'))
 const ExpenseSettings = lazy(() => import('./components/expenses/ExpenseSettings'))
 
 /** The expense sheet: adding (by hand or with its Scan receipt; a draft handed back from Expense settings), or editing one. */
-type ExpenseSheetState = { kind: 'add'; draft?: ExpenseDraft; preferCardId?: string } | { kind: 'edit'; id: string }
+type ExpenseSheetState = { kind: 'add'; draft?: ExpenseDraft; preferCardId?: string; /** Opened at its scan stage (a ?add=scan link). */ scan?: boolean } | { kind: 'edit'; id: string }
 
 const kindOf = (amount: number): 'deposit' | 'withdrawal' => (amount > 0 ? 'deposit' : 'withdrawal')
 
@@ -156,9 +158,18 @@ export default function App() {
   const [day, setDay] = useState<{ date: string; edit?: { id: string; as?: BetStatus } } | null>(null)
   const openDay = useCallback((date: string) => setDay({ date }), [])
   const [quickOpen, setQuickOpen] = useState(false)
-  // The quick add's draft as it opened (see data/drafts.ts).
+  // The quick add's draft as it opened (see data/drafts.ts), and the side a link asked for (?add=casino).
   const [quickStart, setQuickStart] = useState<QuickDraft | null>(null)
+  const [quickAs, setQuickAs] = useState<QuickKind | undefined>(undefined)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // The box Settings opens with the focus on (the ROI card's "Set a default stake"); none otherwise.
+  const [settingsFocus, setSettingsFocus] = useState<'defaultStake' | undefined>(undefined)
+  const openSettings = useCallback((focus?: 'defaultStake') => {
+    setSettingsFocus(focus)
+    setSettingsOpen(true)
+  }, [])
+  // A link that opens straight into an action (?add=…, lib/intent.ts), until the dashboard is ready for it.
+  const [intent, setIntent] = useState<AddIntent | null>(() => startIntent(window.location.search))
   const [pendingOpen, setPendingOpen] = useState(false)
   const [bankrollOpen, setBankrollOpen] = useState(false)
   const [dataOpen, setDataOpen] = useState(false)
@@ -350,12 +361,18 @@ export default function App() {
   // Unfinished forms, kept per user (see data/drafts.ts).
   // What the quick add holds now: closing it with something typed says it is kept.
   const quickDraft = useRef<QuickDraft | null>(null)
-  const openQuick = useCallback(() => {
-    const draft = activeUserId ? loadQuickDraft(activeUserId) : null
-    quickDraft.current = draft
-    setQuickStart(draft)
-    setQuickOpen(true)
-  }, [activeUserId, quickDraft])
+  const openQuickOn = useCallback(
+    (as?: QuickKind) => {
+      const draft = activeUserId ? loadQuickDraft(activeUserId) : null
+      quickDraft.current = draft
+      setQuickStart(draft)
+      setQuickAs(as)
+      setQuickOpen(true)
+    },
+    [activeUserId, quickDraft]
+  )
+  // The + button, `T` and the first steps: the side as usual (never a click event taken for a side).
+  const openQuick = useCallback(() => openQuickOn(), [openQuickOn])
   const dayDrafts = useMemo<DayDrafts>(
     () => ({
       load: (date, editingId) => (activeUserId ? loadDayDraft(activeUserId, date, editingId) : null),
@@ -382,6 +399,31 @@ export default function App() {
   const openExpense = useCallback(() => setExpenseSheet({ kind: 'add' }), [])
   // Every dialog, bets' and expenses': the keys and the + button stand aside while one is open (dialogs never stack).
   const anyDialogOpen = day !== null || quickOpen || settingsOpen || pendingOpen || bankrollOpen || dataOpen || expenseSheet !== null || expenseSettings !== null
+
+  // A link's action (?add=…), once the dashboard shows with what its sheet needs: the bets and the settings (the
+  // default stake, the expense currency) and, for an expense, the cards (the card it starts on). Without a session or
+  // a connection nothing more is coming, so what is on the device will do. Signed out, it waits for the sign-in.
+  const nothingComing = !session || isOffline || sessionEnded
+  const intentReady =
+    intent !== null &&
+    !loading &&
+    activeUserId !== null &&
+    !(session && recovering) &&
+    !(reauth && !session) &&
+    (bets !== null || isOffline) &&
+    (settingsLoaded || nothingComing) &&
+    (intentView(intent) === 'bets' || cards.loaded || nothingComing)
+  useEffect(() => {
+    if (!intentReady || intent === null) return
+    setIntent(null)
+    settleIntent()
+    // Dialogs never stack: one opened by hand meanwhile stays, and the link's action is dropped.
+    if (anyDialogOpen) return
+    if (view !== intentView(intent)) changeView(intentView(intent))
+    if (intent === 'expense') setExpenseSheet({ kind: 'add' })
+    else if (intent === 'scan') setExpenseSheet({ kind: 'add', scan: true })
+    else openQuickOn(intent === 'casino' ? 'casino' : undefined)
+  }, [intentReady, intent, anyDialogOpen, view, changeView, openQuickOn])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1338,7 +1380,7 @@ export default function App() {
             setDataOpen(true)
           }}
           onToggleTheme={toggleTheme}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => openSettings()}
           onOpenExpenseSettings={() => setExpenseSettings('cards')}
           onOpenPending={() => setPendingOpen(true)}
           onSignOut={signOut}
@@ -1386,7 +1428,7 @@ export default function App() {
 
         {view === 'bets' ? (
           <div className="view-panel bets-view" role="tabpanel" id="view-panel-bets" aria-labelledby="view-tab-bets" tabIndex={-1}>
-            {loss.level !== 'none' && lossDismissed !== lossKey && <LossBanner state={loss} onChangeLimit={() => setSettingsOpen(true)} onDismiss={dismissLoss} />}
+            {loss.level !== 'none' && lossDismissed !== lossKey && <LossBanner state={loss} onChangeLimit={() => openSettings()} onDismiss={dismissLoss} />}
 
             {settingsLoaded && (
               <FirstRun
@@ -1423,6 +1465,8 @@ export default function App() {
               onPrev={() => setYm((m) => addMonths(m, -1))}
               onNext={() => setYm((m) => addMonths(m, 1))}
               onResetMonth={() => setYm(currentMonth())}
+              defaultStake={settingsLoaded ? settings.defaultStake : undefined}
+              onSetDefaultStake={() => openSettings('defaultStake')}
             />
 
             <div className="grid-mid">
@@ -1555,6 +1599,8 @@ export default function App() {
               setQuickOpen(false)
               if (quickDraft.current) setToast({ kind: 'ok', text: t('draft.kept') })
             }}
+            userId={activeUserId}
+            startKind={quickAs}
           />
         )}
 
@@ -1568,7 +1614,11 @@ export default function App() {
             bankroll={bankroll}
             onChange={(patch) => void updateSettings(patch)}
             onOpenBankroll={openBankroll}
-            onClose={() => setSettingsOpen(false)}
+            focus={settingsFocus}
+            onClose={() => {
+              setSettingsOpen(false)
+              setSettingsFocus(undefined)
+            }}
           />
         )}
 
@@ -1639,6 +1689,7 @@ export default function App() {
                 editing={editingExpense}
                 draft={expenseSheet.kind === 'add' ? (expenseSheet.draft ?? null) : null}
                 preferCardId={expenseSheet.kind === 'add' ? (expenseSheet.preferCardId ?? null) : null}
+                startAt={expenseSheet.kind === 'add' && expenseSheet.scan ? 'scan' : undefined}
                 cards={cards.rows}
                 cardsLoaded={cards.loaded}
                 existing={expenses.rows}

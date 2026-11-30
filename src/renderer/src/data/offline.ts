@@ -141,6 +141,8 @@ const movesRefusedKey = (userId: string): string => `bettracker:moves-refused:${
 const LAST_USER_KEY = 'bettracker:last-user'
 /** An unfinished form (see data/drafts.ts): the quick add, or the day's form. */
 export const draftKey = (userId: string, slot: 'quick' | 'day'): string => `bettracker:draft-${slot}:${userId}`
+/** The casino balance last typed per site, for the quick add's Balance mode (see data/casinoBalance.ts). */
+export const casinoBalanceKey = (userId: string): string => `bettracker:casino-balance:${userId}`
 /** The imports made on this device, for their Undo (see data/imports.ts). */
 export const importsKey = (userId: string): string => `bettracker:imports:${userId}`
 /** Changes the server confirmed lately, for reads in other windows to lay over what they got (see data/confirmed.ts). */
@@ -475,6 +477,7 @@ export function clearUserData(userId: string): void {
     localStorage.removeItem(movesRefusedKey(userId))
     localStorage.removeItem(draftKey(userId, 'quick'))
     localStorage.removeItem(draftKey(userId, 'day'))
+    localStorage.removeItem(casinoBalanceKey(userId))
     localStorage.removeItem(importsKey(userId))
     localStorage.removeItem(confirmedKey(userId, 'bets'))
     localStorage.removeItem(confirmedKey(userId, 'moves'))

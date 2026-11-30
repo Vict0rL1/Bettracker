@@ -24,6 +24,8 @@ interface Props {
   onChange: (patch: SettingsPatch) => void
   /** Closes Settings and opens the Bankroll dialog (dialogs never stack). */
   onOpenBankroll: () => void
+  /** A box to open with the focus on (the ROI card's "Set a default stake"); none: as usual. */
+  focus?: 'defaultStake'
   onClose: () => void
 }
 
@@ -35,13 +37,14 @@ const SAMPLE = 1.9091
  * is no save button — and the change is queued for the server the same way a
  * bet is, so it works offline and follows the user to their other devices.
  */
-export default function SettingsDialog({ settings, dirty, blocked, saveState, offline, bankroll, onChange, onOpenBankroll, onClose }: Props) {
+export default function SettingsDialog({ settings, dirty, blocked, saveState, offline, bankroll, onChange, onOpenBankroll, focus, onClose }: Props) {
   const { t } = useLang()
   const titleId = useId()
   const stakeId = useId()
   const lossId = useId()
   const unitId = useId()
   const unitsHintId = useId()
+  const stakeRef = useRef<HTMLInputElement>(null)
   // Each box follows its setting until the user types in it (useBox): a
   // setting that loads or changes on another device while this is open shows
   // up here, and closing never sends back a value nobody typed.
@@ -130,6 +133,12 @@ export default function SettingsDialog({ settings, dirty, blocked, saveState, of
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Opened for one box: the focus goes there (the browser brings it into view; it is near the end on a phone).
+  useEffect(() => {
+    if (focus === 'defaultStake') stakeRef.current?.focus()
+    // Only as it opens.
   }, [])
 
   const sample = settings.defaultStake ?? 50
@@ -249,6 +258,7 @@ export default function SettingsDialog({ settings, dirty, blocked, saveState, of
             <div className="amount-wrap">
               <span className="amount-cur">$</span>
               <input
+                ref={stakeRef}
                 id={stakeId}
                 type="number"
                 inputMode="decimal"

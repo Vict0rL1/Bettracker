@@ -323,6 +323,104 @@ Playwright llegara a `localhost`; en CI no.
 
 ## Qué cambió, por fases
 
+### Cuatro mejoras pequeñas (noviembre 2026)
+
+Cuatro de las cinco mejoras que el dueño aprobó («haz todas»); la quinta,
+los gastos que se repiten, va en su propia sección. **Sin migración**, sin
+dependencias nuevas y sin tocar la sincronización.
+
+- **Casino por saldo** (`QuickAdd.tsx`, `lib/casino.ts`,
+  `data/casinoBalance.ts`). Bajo las fichas de juego del lado Casino,
+  **Resultado | Saldo** (grupo de radio, el mismo teclado que Deportes |
+  Casino). Saldo: **Saldo al empezar** y **Saldo ahora**, una línea en vivo
+  («Resultado: -$50.00», el color solo en la cifra) y un solo **Guardar**.
+  Se guarda una jugada normal: la diferencia en céntimos como resultado, el
+  estado por el signo (0 es push), sin stake ni cuota, el sitio como casa y
+  la nota «Saldo $200.00 → $150.00» (editable). Cada dispositivo recuerda,
+  por usuario y sitio, el último «Saldo ahora» y su fecha, y la próxima vez
+  lo pone en «Saldo al empezar» diciendo «Último saldo, 28 nov»; también
+  recuerda el modo. Nada se sincroniza; cerrar sesión olvida los saldos. El
+  borrador guarda las dos casillas. Detalle en `docs/casino-2026-11.md`,
+  «Por saldo».
+- **El ROI vacío lleva a algún sitio** (`HeroStats.tsx`,
+  `SettingsDialog.tsx`). Con «—» porque ninguna apuesta resuelta tiene
+  stake: sin stake por defecto, un botón de texto **Poner un stake por
+  defecto** que abre Ajustes con el foco en esa casilla (prop `focus` de
+  `SettingsDialog`, `openSettings(focus)` en `App`); con uno, «Las apuestas
+  nuevas llevan $25.00 de stake.». Va en una línea propia bajo la de
+  siempre, que se queda (explica el «—»). Nada hasta que cargan los
+  ajustes; nada con un rango sin apuestas ni sin apuestas en la cuenta. A
+  640 px o menos el botón mide 44 px sin alargar la línea (márgenes
+  negativos).
+- **La proyección solo cuando dice algo** (`lib/spend.ts`
+  `PACE_MIN_DAYS = 4`, `SpendSummary.tsx`). Del 1 al 3 del mes en curso no
+  hay proyección: «2 días · aún es pronto para proyectar». Desde el 4, como
+  antes. La media se ve desde el día 1. Las e2e que dicen «on pace» ya no
+  dependen del día: `expenses-summary.spec.ts` fija el reloj del navegador
+  (`page.clock`) en el 17 de noviembre de 2026, y una prueba nueva fija el
+  2 y el 4.
+- **Enlaces que abren una acción** (`lib/intent.ts`, `App.tsx`,
+  `vite.config.ts`). Al arrancar se lee `?add=expense` (Gastos y la hoja de
+  gasto), `?add=scan` (la hoja en su paso de escanear; el selector de
+  archivos espera un toque, iOS no deja abrirlo solo), `?add=bet` (Apuestas
+  y el registro rápido, en el lado de siempre) y `?add=casino` (el registro
+  rápido en Casino). Se actúa cuando el panel está listo: con las apuestas y
+  los ajustes cargados (el stake por defecto, la moneda de los gastos) y,
+  para un gasto, las tarjetas (con la que empieza la hoja); sin sesión o sin
+  conexión basta lo del dispositivo. Sin sesión iniciada, la intención
+  espera en `sessionStorage` (`bettracker:intent`) hasta que se entra,
+  recarga incluida. Luego `history.replaceState` quita el parámetro (el
+  resto de la dirección y el hash se quedan) y una recarga no vuelve a
+  abrir nada. Un valor desconocido se ignora; si ya hay un diálogo abierto,
+  la acción se descarta (los diálogos no se apilan). `T` y el + no cambian.
+  El manifiesto de la PWA lleva `shortcuts` (Add expense, Scan receipt, Add
+  bet), que usan Android y el escritorio; iOS los ignora. Cambio mínimo en
+  `ExpenseSheet.tsx`: la prop opcional `startAt?: 'scan'` y su uso en el
+  estado inicial, nada más (la parte de gastos que se repiten edita ese
+  archivo en paralelo). El README explica cómo hacer un Atajo de iOS («Abrir
+  URL» con la dirección y `?add=expense`) y que iOS abre esos enlaces en
+  Safari, no en la app instalada: hay que iniciar sesión una vez también en
+  Safari.
+
+**Decisiones donde el encargo dejaba margen.** El saldo recordado lleva la
+fecha de la jugada (no la del día en que se guardó). «Más datos (nota…)» no
+sale en Saldo (pasar las dos casillas al formulario completo las perdería;
+la nota se edita después). Si se cambia el sitio y «Saldo al empezar» sigue
+con lo que trajo el anterior, trae el del nuevo. El texto del ROI con stake
+por defecto va en dólares (como la casilla de Ajustes), también con
+unidades. Con un stake por defecto de 0 se dice tal cual («$0.00»). La
+nota de la jugada va en el idioma del momento y en dólares
+(`fmtMoneyPlain`), nunca en unidades. Los atajos del manifiesto llevan el
+icono de 192 px. Un `?add=` desconocido no se toca en la dirección.
+
+**Cómo se probó.** `npm run typecheck`; 1729 unitarios en 64 archivos
+(nuevos `lib/intent.test.ts` y `data/casinoBalance.test.ts`; casos en
+`casino`, `spend` y `drafts`); `npm run build`; la suite e2e completa
+(338, con `e2e/shortcuts.spec.ts` nuevo, 7; `e2e/casino-balance.spec.ts`
+nuevo, 7; seis más en `hero.spec.ts` y una en `expenses-summary.spec.ts`):
+337 pasan. La que falla, `demo.spec.ts` «Load sample data…», falla por la
+fecha y no por estos cambios: el mes de ejemplo se rellena hasta hoy, y
+desde el día 26 más o menos el total ($1,240.28 de $1,500) y Visa ($819.22
+de $1,000) también pasan del 80 %, así que `.budget-row.is-near` encuentra
+tres filas en vez de una (con el reloj fijo en el 17 pasa; en el 30 falla
+igual). Se ejecutó el 30 de noviembre.
+Capturas a 320, 393 y 1280 px, en oscuro y claro, en español e inglés.
+**Expectativas que cambian a propósito**: en `spend.test.ts`, las pruebas de
+`pace` que proyectaban el día 2 y el 3 pasan al 4, al 6 y al 7 (esos días
+ahora no proyectan; el día 3 conserva su media); en
+`e2e/expenses-summary.spec.ts`, la primera prueba corre con el reloj fijo
+en el 17 de noviembre de 2026 y calcula sus cifras de ese día (sin la rama
+para cuando hoy es el último día del mes). Ninguna otra e2e cambió. Los
+totales de «Cómo probar» (unitarios y e2e) se dejan para cuando se junte
+con la parte de gastos que se repiten, que también los cambia.
+
+**Pendiente.** Probar en un iPhone de verdad el Atajo «Abrir URL» y en un
+Android los atajos del icono (aquí solo se comprobó el manifiesto y los
+enlaces en Chromium). Arreglar `demo.spec.ts` «Load sample data…» para los
+últimos días del mes (fijar su reloj a mitad de mes, o pedir la fila de
+suscripciones por su `data-target`): no se tocó aquí porque los datos de
+ejemplo los cambia en paralelo la parte de gastos que se repiten.
+
 ### Revisión en el iPhone (noviembre 2026)
 
 El dueño instaló la versión 2.0 en su iPhone y pidió verificarla. Con sus

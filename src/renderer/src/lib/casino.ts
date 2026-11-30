@@ -1,5 +1,6 @@
 import type { Bet, BetInput } from '../../../shared/types'
 import { moneyOf, resultProblem, type Problem } from './betForm'
+import { fmtMoneyPlain } from './format'
 import { MAX_AMOUNT, round2 } from './validate'
 
 /**
@@ -105,6 +106,78 @@ export function casinoInput(date: string, c: CasinoFields, result: 'won' | 'lost
     odds: null,
     closingOdds: null,
     note: '',
+    sport: CASINO_SPORT,
+    book: c.site,
+    betType: canonicalGame(c.game)
+  }
+}
+
+/**
+ * How the casino side logs a play: its result (an amount and Won or Lost), or
+ * by balance, the site's balance before and now, whose difference is the
+ * result (no need to log each Dice or Limbo play one by one).
+ */
+export type CasinoMode = 'result' | 'balance'
+
+export const CASINO_MODES: readonly CasinoMode[] = ['result', 'balance']
+
+/** The two balance boxes, as typed. */
+export interface BalanceFields {
+  before: string
+  now: string
+}
+
+/** A balance box: required, a number of 0 or more, no more than the amount cap. */
+export function balanceProblem(text: string): Problem | null {
+  const n = moneyOf(text)
+  if (n === null) return { key: 'field.balanceRequired' }
+  if (!Number.isFinite(n) || n < 0) return { key: 'field.balanceInvalid' }
+  if (n > MAX_AMOUNT) return { key: 'field.tooBig' }
+  return null
+}
+
+/** Both boxes, each rounded to cents, or null while either has a problem. */
+export function balanceValues(b: BalanceFields): { before: number; now: number } | null {
+  if (balanceProblem(b.before) !== null || balanceProblem(b.now) !== null) return null
+  return { before: round2(moneyOf(b.before) ?? 0), now: round2(moneyOf(b.now) ?? 0) }
+}
+
+/** What the play won (above 0) or lost (below 0): now − before, in cents; null while a box has a problem. */
+export function balanceResult(b: BalanceFields): number | null {
+  const v = balanceValues(b)
+  return v === null ? null : (Math.round(v.now * 100) - Math.round(v.before * 100)) / 100
+}
+
+/** The status a result reads as: up is won, down is lost, level is a push. */
+export const balanceStatus = (result: number): 'won' | 'lost' | 'push' => (result > 0 ? 'won' : result < 0 ? 'lost' : 'push')
+
+/**
+ * The play's note: "Balance $200.00 → $150.00" in the language of the moment
+ * (`template` is the translated "Balance {before} → {now}"), with the app's
+ * dollar formatter. It is an ordinary note: the user can edit it later.
+ */
+export function balanceNote(before: number, now: number, template: string): string {
+  // Functions, so a "$" in the money is never read as a replacement pattern.
+  return template.replace('{before}', () => fmtMoneyPlain(before)).replace('{now}', () => fmtMoneyPlain(now))
+}
+
+/**
+ * A casino play logged by balance, as the bet the app stores: the result is
+ * now − before (to the cent), its status from the sign (0 is a push), no
+ * stake (nothing was typed as wagered: out of ROI) and no odds; sport Casino,
+ * the game (optional) as its type and the site as its book, as any play. The
+ * boxes are checked first (balanceProblem).
+ */
+export function balanceInput(date: string, c: Pick<CasinoFields, 'game' | 'site'>, b: BalanceFields, note: string): BetInput {
+  const amount = balanceResult(b) ?? 0
+  return {
+    date,
+    status: balanceStatus(amount),
+    amount,
+    stake: null,
+    odds: null,
+    closingOdds: null,
+    note,
     sport: CASINO_SPORT,
     book: c.site,
     betType: canonicalGame(c.game)
