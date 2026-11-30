@@ -185,6 +185,10 @@ test.describe('demo', () => {
 
   // Two months of a made-up person's bets and expenses, to look at the app full before any real data goes in.
   test('Load sample data fills an empty demo at once and comes back on the same view: bets, cards, expenses in CAD with some paid in USD, budgets near and over', async ({ page }) => {
+    // The sample month is filled up to today, so which budgets are near their limit depends on the day: from about
+    // the 26th the month total and Visa pass 80% too. The 17th of this month keeps the picture this test describes.
+    const now = new Date()
+    await page.clock.setFixedTime(new Date(now.getFullYear(), now.getMonth(), 17, 12, 0, 0))
     await page.goto('/')
     await expect(page.locator('.sync-badge')).toHaveText('Synced')
     await page.locator('.view-tab-expenses').click()

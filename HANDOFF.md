@@ -397,13 +397,12 @@ icono de 192 px. Un `?add=` desconocido no se toca en la dirección.
 (nuevos `lib/intent.test.ts` y `data/casinoBalance.test.ts`; casos en
 `casino`, `spend` y `drafts`); `npm run build`; la suite e2e completa
 (338, con `e2e/shortcuts.spec.ts` nuevo, 7; `e2e/casino-balance.spec.ts`
-nuevo, 7; seis más en `hero.spec.ts` y una en `expenses-summary.spec.ts`):
-337 pasan. La que falla, `demo.spec.ts` «Load sample data…», falla por la
-fecha y no por estos cambios: el mes de ejemplo se rellena hasta hoy, y
-desde el día 26 más o menos el total ($1,240.28 de $1,500) y Visa ($819.22
-de $1,000) también pasan del 80 %, así que `.budget-row.is-near` encuentra
-tres filas en vez de una (con el reloj fijo en el 17 pasa; en el 30 falla
-igual). Se ejecutó el 30 de noviembre.
+nuevo, 7; seis más en `hero.spec.ts` y una en `expenses-summary.spec.ts`).
+`demo.spec.ts` «Load sample data…» fallaba a fin de mes por la fecha (no por
+estos cambios): el mes de ejemplo se rellena hasta hoy, y desde el día 26
+más o menos el total ($1,240.28 de $1,500) y Visa ($819.22 de $1,000)
+también pasan del 80 %, así que `.budget-row.is-near` encontraba tres filas
+en vez de una. Ahora esa prueba fija el reloj en el 17 del mes en curso.
 Capturas a 320, 393 y 1280 px, en oscuro y claro, en español e inglés.
 **Expectativas que cambian a propósito**: en `spend.test.ts`, las pruebas de
 `pace` que proyectaban el día 2 y el 3 pasan al 4, al 6 y al 7 (esos días
@@ -416,10 +415,7 @@ con la parte de gastos que se repiten, que también los cambia.
 
 **Pendiente.** Probar en un iPhone de verdad el Atajo «Abrir URL» y en un
 Android los atajos del icono (aquí solo se comprobó el manifiesto y los
-enlaces en Chromium). Arreglar `demo.spec.ts` «Load sample data…» para los
-últimos días del mes (fijar su reloj a mitad de mes, o pedir la fila de
-suscripciones por su `data-target`): no se tocó aquí porque los datos de
-ejemplo los cambia en paralelo la parte de gastos que se repiten.
+enlaces en Chromium).
 
 ### Revisión en el iPhone (noviembre 2026)
 
