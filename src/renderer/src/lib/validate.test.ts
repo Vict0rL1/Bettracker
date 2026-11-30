@@ -370,6 +370,25 @@ describe('normalizeExpense — an expense before it is queued', () => {
     })
   })
 
+  describe('repeating every month (migration 010)', () => {
+    const TEMPLATE = 'E0E0E0E0-0000-4000-8000-000000000001'
+
+    it('keeps the two only when given, so a write without them never names their columns', () => {
+      expect('repeats' in normalizeExpense(base) || 'repeatOf' in normalizeExpense(base)).toBe(false)
+      expect(normalizeExpense({ ...base, repeats: true, repeatOf: null })).toMatchObject({ repeats: true, repeatOf: null })
+      expect(normalizeExpense({ ...base, repeats: false })).toMatchObject({ repeats: false })
+      expect('repeatOf' in normalizeExpense({ ...base, repeats: false })).toBe(false)
+      expect(normalizeExpense({ ...base, repeats: false, repeatOf: TEMPLATE }).repeatOf).toBe(TEMPLATE.toLowerCase())
+    })
+
+    it('refuses a flag that is no boolean, a template that is no id, and a template that is an occurrence too', () => {
+      expect(code(() => normalizeExpense({ ...base, repeats: 1 as unknown as boolean }))).toBe('expenseRepeat')
+      expect(code(() => normalizeExpense({ ...base, repeatOf: 'Netflix' }))).toBe('expenseRepeat')
+      expect(code(() => normalizeExpense({ ...base, repeatOf: 7 as unknown as string }))).toBe('expenseRepeat')
+      expect(code(() => normalizeExpense({ ...base, repeats: true, repeatOf: TEMPLATE }))).toBe('expenseRepeat')
+    })
+  })
+
   describe('paid in another currency (migration 009)', () => {
     const usd = { ...base, amount: 16.84, originalAmount: 12, originalCurrency: 'USD', fxRate: 1.4034 }
 

@@ -35,7 +35,8 @@ import { InputError, MAX_AMOUNT, normalizeBudget, normalizeCard, normalizeExpens
  *                   "defaultStake", "lossLimit", "expenseCurrency" },
  *     "expenses": [ { "id", "date", "amount", "originalAmount",
  *                     "originalCurrency", "fxRate", "cardId", "merchant",
- *                     "category", "note", "source", "createdAt", "updatedAt" } ],
+ *                     "category", "note", "source", "repeats", "repeatOf",
+ *                     "createdAt", "updatedAt" } ],
  *     "expenseCards": [ { "id", "name", "last4", "kind", "archived",
  *                         "createdAt", "updatedAt" } ],
  *     "expenseBudgets": [ { "id", "scope", "target", "monthlyLimit",
@@ -55,6 +56,10 @@ import { InputError, MAX_AMOUNT, normalizeBudget, normalizeCard, normalizeExpens
  * too: all three (what was paid, its ISO code, and the rate to the expense
  * currency) or none. A file from before has none of them, and each expense
  * in it reads as one in the user's own currency (the three null).
+ *
+ * `repeats` and `repeatOf` (expenses that repeat every month, migration 010)
+ * are optional the same way: a file from before has neither, and each of its
+ * expenses reads as a plain one (false, null).
  *
  * A later version that adds fields keeps `version` 1 as long as an older app
  * can ignore them; one an older app would misread raises it, and an older
@@ -258,9 +263,12 @@ export function readBackup(text: string): ReadBackup {
       merchant: str(e.merchant),
       category: str(e.category),
       note: str(e.note),
-      source: e.source === 'ai' ? 'ai' : 'manual'
+      source: e.source === 'ai' ? 'ai' : 'manual',
+      // Optional too (a file from before 010 has neither): a plain expense. Nonsense in one fails the checks.
+      ...(e.repeats === undefined ? {} : { repeats: e.repeats as boolean }),
+      ...(e.repeatOf === undefined ? {} : { repeatOf: e.repeatOf as string | null })
     })
-    return { id, ...clean, createdAt, updatedAt }
+    return { id, ...clean, repeats: clean.repeats ?? false, repeatOf: clean.repeatOf ?? null, createdAt, updatedAt }
   })
   const expenseCards = optionalList(raw.expenseCards, (c, id, createdAt, updatedAt): ExpenseCard => {
     const clean = normalizeCard({ name: str(c.name), last4: str(c.last4), kind: c.kind as CardKind, archived: c.archived === true })

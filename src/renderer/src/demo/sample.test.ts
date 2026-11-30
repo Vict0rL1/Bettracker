@@ -5,6 +5,7 @@ import { CASINO_GAMES, CASINO_SPORT, isCasino } from '../lib/casino'
 import { addDays, addMonths, monthPrefix, type MonthKey } from '../lib/dates'
 import { paidInAnother } from '../lib/expenseForm'
 import { convert } from '../lib/fx'
+import { dueRepeats } from '../lib/repeat'
 import { budgetLines, monthSpend, vsLastMonth } from '../lib/spend'
 import { budgetId } from '../lib/stableId'
 import { normalizeBudget, normalizeCard, normalizeExpense, normalizeInput, normalizeMove } from '../lib/validate'
@@ -163,6 +164,23 @@ describe('sampleData', () => {
     expect(list.some((e) => e.cardId === null)).toBe(true)
   })
 
+  it('last month’s subscriptions repeat every month: this month’s are their occurrences, and Disney+ is due from the 1st on', () => {
+    const list = expensesOf(s)
+    const templates = list.filter((e) => e.repeats)
+    expect(templates.map((e) => e.merchant).sort()).toEqual(['Disney+', 'Dropbox', 'Netflix', 'Spotify'])
+    for (const t of templates) expect(t.date.slice(0, 7)).toBe('2026-10')
+    const occurrences = list.filter((e) => e.repeatOf !== null)
+    expect(occurrences.map((e) => [e.merchant, templates.find((t) => t.id === e.repeatOf)?.merchant])).toEqual([
+      ['Netflix', 'Netflix'],
+      ['Spotify', 'Spotify'],
+      ['Dropbox', 'Dropbox']
+    ])
+    for (const day of ['2026-11-01', TODAY, '2026-11-30', '2027-02-01']) {
+      const made = expensesOf(sampleData(at(day), OPTS))
+      expect(dueRepeats(made, day).map((d) => [d.template.merchant, d.date]), day).toEqual([['Disney+', `${day.slice(0, 7)}-01`]])
+    }
+  })
+
   it('every id is a UUID and no two rows share one', () => {
     const ids = [...s.bets, ...s.moves, ...s.cards, ...s.expenses, ...s.budgets].map((r) => String(r.id))
     for (const id of ids) expect(id).toMatch(UUID)
@@ -201,6 +219,8 @@ describe('sampleData', () => {
       const level = (target: string): string | undefined => lines.find((l) => l.budget.target === target)?.state.level
       expect(level('subscriptions'), `subscriptions on ${day}`).toBe('near')
       expect(level('entertainment'), `entertainment on ${day}`).toBe('over')
+      // Exactly those two: the month's total and the card's stay under 80 % even on its last day.
+      expect(lines.filter((l) => l.state.level !== 'ok').map((l) => l.budget.target).sort(), `only those on ${day}`).toEqual(['entertainment', 'subscriptions'])
       expect(lines).toHaveLength(4)
       expect(list.every((e) => e.date <= day), `nothing after ${day}`).toBe(true)
       const last = addMonths(ym, -1)

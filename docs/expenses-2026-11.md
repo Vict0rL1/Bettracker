@@ -68,6 +68,10 @@ y servidor falso; (3) la interfaz; (4) la copia, el CSV y la documentación;
 - **Gastos en otra moneda**: un gasto se puede pagar en una moneda que no es
   la principal; la app guarda lo pagado y lo convierte (ver «Otras monedas y
   tasas de cambio» abajo).
+- **Gastos que se repiten cada mes** (una suscripción, el alquiler): marcados
+  en la hoja, vuelven el mes siguiente como una línea de «Se repiten este
+  mes» para añadirlos con un toque (ver «Gastos que se repiten cada mes»,
+  migración 010).
 - **Escanear recibo** (lo primero de la hoja de gasto): una foto de un
   recibo o una captura de Apple Wallet se lee con IA y se **revisa** antes de
   guardar nada (ver «IA» abajo).
@@ -646,6 +650,129 @@ sincronización. Lo que cambió en Gastos:
   en dos columnas a 390 y 320 px, sin nada de lado y cada cifra en su línea.
   Ninguna e2e anterior cambió.
 
+## Gastos que se repiten cada mes (migración 010)
+
+Petición del dueño: que las suscripciones (Netflix, Spotify) y el alquiler
+vuelvan cada mes sin tener que escribirlos otra vez. Nada se añade solo: la
+app los ofrece y el usuario los añade con un toque.
+
+**Datos** (`supabase/migrations/010_recurring_expenses.sql`, aditiva y
+re-ejecutable, después de la 008; se para con un mensaje si falta la tabla;
+`schema.sql` la repite igual y `check_migrations.sql` la lista). Dos columnas
+en `expenses`:
+
+| Columna | Tipo | Qué es |
+|---|---|---|
+| `repeats` | `boolean not null default false` | `true` en el primer gasto de una serie, **la plantilla** |
+| `repeat_of` | `uuid` (nulo) | en cada gasto posterior de la serie, **una repetición**: el id de la plantilla |
+
+Sin clave foránea (las filas se sincronizan en cualquier orden, y una
+repetición sobrevive a su plantilla borrada) y sin constraint nueva: la app
+nunca escribe una plantilla que sea también repetición (`normalizeExpense` lo
+rechaza). RLS igual (misma tabla). `checks.sql` (sección 13) prueba en las
+tres variantes de `run.sh` los tipos, la falta de FK, las altas y ediciones
+de una app anterior (no nombran las columnas: quedan los valores por defecto
+y una serie no se toca), parar y reanudar con la regla de conflicto, que una
+repetición sobrevive a su plantilla, y las policies como usuario conectado.
+
+**Antes de la 010.** No se sigue el precedente de la 009 (toda escritura
+nombra las columnas y espera): sin la 010 la app funciona **exactamente como
+antes** y nunca nombra `repeats` ni `repeat_of`. Para eso:
+
+- `ExpenseInput.repeats` y `repeatOf` son **opcionales**: `toColumns` solo
+  los escribe si la entrada los trae; un alta sin ellos recibe los valores
+  por defecto de la base y una edición sin ellos los deja como estaban
+  (`withInput` hace lo mismo con la fila optimista). `toInput` (el Deshacer de
+  un borrado) solo los pone si no son los de por defecto.
+- La hoja solo los añade cuando la app **ha visto** la 010
+  (`data/migration010.ts`): en cuanto la tabla de gastos responde en la
+  sesión (`tableReady`), una lectura de una fila con esas dos columnas
+  (`select('id, repeats, repeat_of').limit(1)`). Si pasa, la 010 está y se
+  recuerda para ese usuario en el dispositivo (`bettracker:db010:<usuario>`;
+  una migración no se deshace, así que sin conexión también vale; cerrar
+  sesión lo borra). Si la base dice que la columna no existe (42703 de
+  Postgres, o el PGRST204 de la caché de esquema), falta; cualquier otro
+  fallo no dice nada. Mientras no se haya visto, se vuelve a preguntar cada
+  minuto, al recuperar la conexión y al volver a la app.
+- Sin la 010 la casilla no está y la hoja dice en su lugar, en una línea
+  discreta, qué archivo falta (solo cuando se ha preguntado y falta; sin
+  saberlo, nada). **Sin aviso fijo** en la vista: como no se envía nada, nada
+  espera, y no hay nada que el usuario haya intentado usar.
+- Si aun así una escritura que los nombra llega a una base sin la 010 (no
+  debería), `data/errors.ts` la clasifica como «falta actualizar» y espera en
+  la cola, como las de la 009; nunca se rechaza.
+
+**La regla** (`lib/repeat.ts`, pura). Una plantilla toca este mes cuando su
+mes es anterior al actual, ningún gasto de su serie (ella misma o uno con
+`repeat_of` = su id) está fechado este mes, y hoy es su día del mes o
+posterior. Su fecha es ese día; si el mes es más corto, su último día (el 31
+es el 30 en noviembre y el 28 o 29 en febrero: `repeatDate`). **Solo el mes
+en curso**: un mes en que no se abrió la app no se rellena después. Borrar
+la repetición de este mes la hace tocar otra vez («Ahora no» la esconde).
+
+**Interfaz.**
+
+- **Hoja de gasto**: debajo de la nota, antes de guardar, la casilla «Se
+  repite cada mes» (44 px de alto en el teléfono). En un gasto normal (o en
+  la plantilla) es su propio `repeats`. En una repetición (la que se edita o
+  la que se añade desde la tarjeta) es el de su **plantilla**, con la línea
+  «Vale para todos los meses, no solo este.»: cambiarla para o reanuda la
+  serie (una segunda edición, a la plantilla). Si la plantilla ya no está, la
+  casilla tampoco; la repetición se guarda igual con su `repeat_of`.
+- **Vista Gastos**, solo el mes en curso y solo si algo toca: una tarjeta
+  discreta sobre la franja, «Se repiten este mes», una línea por gasto
+  («Netflix · $15.99 · 15 nov»; uno pagado en otra moneda dice lo pagado,
+  «USD 12.00», porque lo convertido depende de la tasa del nuevo día) y tres
+  palabras: **Añadir** (abre la hoja rellena desde la plantilla: fecha = la
+  de este mes, importe, moneda y lo pagado si era otra, para que la hoja pida
+  la tasa de ese día, tarjeta si sigue activa, comercio, categoría y nota; al
+  guardar nace la repetición con `repeat_of` y `repeats = false`), **Ahora
+  no** (la esconde hasta fin de mes en ese dispositivo:
+  `bettracker:repeat-later:<usuario>`, `{ month, ids }`, con try/catch; no
+  escribe nada en la base) y **Dejar de repetir** (la plantilla pasa a
+  `repeats = false`, con Deshacer). Tintas neutras, sin insignias de color;
+  aparece con un fundido corto y no se mueve más.
+- **Lista**: un pequeño icono de dos flechas (`RepeatIcon`, `aria-hidden`)
+  tras el comercio de la plantilla que sigue repitiéndose y de sus
+  repeticiones, con «, se repite cada mes» para el lector de pantalla (en el
+  teléfono, al final del nombre accesible del botón de la fila). Nada más
+  cambia en las filas. Una serie parada no lleva marca.
+
+**Copia y CSV.** La copia completa lleva `repeats` y `repeatOf` en cada gasto
+(opcionales: una copia de antes se lee con `false` y `null`; un valor sin
+sentido descarta ese gasto como cualquier otra entrada mala). El CSV de
+gastos **no cambia**: no tiene ids, así que `repeat_of` no diría nada a una
+hoja de cálculo.
+
+**Demo** («Cargar datos de ejemplo»): las suscripciones del mes pasado
+(Netflix, Spotify, Dropbox y Disney+, el día 1) son plantillas; las de este
+mes, sus repeticiones, menos Disney+, que se queda por añadir, así que la
+tarjeta sale cualquier día que se cargue. Disney+ sustituye al Tim Hortons
+del día 3 del mes pasado (siguen 28 filas ese mes). De paso, el presupuesto
+total pasa de 1.500 a 1.600 y el de la Visa de 1.000 a 1.100: a fin de mes
+los dos pasaban del 80 % y salían en ámbar junto al de suscripciones (la e2e
+de la demo fallaba en los últimos días de cada mes); ahora solo destacan los dos
+que se quería enseñar, y `sample.test.ts` lo comprueba los 400 días.
+
+**Pruebas.** Unitarias: `repeat.test.ts` (la regla: 31 → 30 y 28/29, la
+plantilla de este mes no toca, una repetición de este mes tampoco, antes de
+su día tampoco, una serie parada tampoco, una repetición borrada vuelve a
+tocar, el orden; la marca; la hoja rellena, en otra moneda y con tarjeta
+archivada), `migration010.test.ts` (la pregunta y sus respuestas, lo que se
+recuerda, «Ahora no» por mes y usuario y con el almacenamiento fallando),
+casos en `rowTable` (con y sin la 010: qué se envía y qué se lee),
+`rowStorage` (caché, cola y Deshacer), `validate`, `backup` (ida y vuelta,
+copia de antes), `fakeSupabase` (la base sin y con la 010) y `sample`. e2e:
+`e2e/expenses-repeat.spec.ts` (5), con el reloj del navegador fijo
+(`page.clock`): marcar un gasto → al mes siguiente, desde su día, la tarjeta →
+Añadir abre la hoja rellena → la repetición lleva la marca y la tarjeta se
+va → editarla y desmarcar para la serie; Dejar de repetir + Deshacer; Ahora
+no (sin escribir nada, también tras recargar) y el mes siguiente vuelven;
+una plantilla en USD pide la tasa del nuevo día al `fx` del harness; el
+backend `'behind-010'`: sin casilla, la línea discreta, nada enviado con las
+columnas y todo lo demás sincroniza, y al «correr» la 010 aparece la
+casilla; y en español a 320 px.
+
 ## Sincronización
 
 Una capa genérica para tablas sencillas de un usuario, en vez de copiar
@@ -788,7 +915,9 @@ ningún otro sitio).
 ## Copia y CSV
 
 - La copia completa sigue siendo la versión 1 y añade, opcionales,
-  `expenses`, `expenseCards`, `expenseBudgets` y `settings.expenseCurrency`.
+  `expenses`, `expenseCards`, `expenseBudgets` y `settings.expenseCurrency`
+  (y en cada gasto, también opcionales, lo pagado en otra moneda de la 009 y
+  `repeats` y `repeatOf` de la 010).
   Una copia de antes sigue valiendo (sin moneda no se toca la moneda) y una
   app de antes ignora lo nuevo.
 - `readBackup` los lee y los cuenta: una lista que falta o no es una lista
@@ -808,7 +937,8 @@ ningún otro sitio).
   CRLF y guardas de fórmula) sale de la lista de la vista; el diálogo de
   importar y exportar lo menciona. Las tres últimas columnas llegaron con la
   009 y van al final para que una hoja hecha sobre las nueve primeras siga
-  valiendo; están vacías en un gasto en la moneda principal.
+  valiendo; están vacías en un gasto en la moneda principal. La 010 no añade
+  columnas al CSV (ver «Gastos que se repiten cada mes»).
 
 ## Decisiones (y por qué)
 
@@ -938,7 +1068,7 @@ reabrieron; las que más pesan:
 ## Despliegue
 
 En el README, «AI reading of receipts (optional)», y en `HANDOFF.md`, «Qué
-hay que hacer a mano». Orden: (1) la 008 y la 009 en el editor SQL, después de la 007;
+hay que hacer a mano». Orden: (1) la 008, la 009 y la 010 en el editor SQL, después de la 007;
 (2) la función y sus secretos con la CLI (`npx supabase@3.2.0`, desde la
 raíz del repositorio, con `--env-file` y `--no-verify-jwt`;
 `supabase/config.toml` guarda `verify_jwt = false`); (3) la app. En otro
@@ -969,6 +1099,13 @@ test falla mientras difieran.
   documentado. Ejecutar `npm run check:rates` (o el workflow «Rates
   contract») desde una máquina con internet antes de darlo por bueno, y la
   009 en el proyecto real.
+- **La 010 en el proyecto real**: no se ha aplicado desde aquí. Hasta que
+  corra, la casilla «Se repite cada mes» no sale.
+- **Meses de una serie que no se añadieron**: solo se ofrece el mes en curso,
+  a propósito (rellenar hacia atrás sería otra decisión).
+- **«Añadir tarjeta» desde la hoja de una repetición** (solo sale sin
+  ninguna tarjeta activa): la hoja vuelve como un gasto nuevo normal, sin el
+  enlace a su plantilla.
 - **Monedas sin tasa publicada** (COP, ARS, CLP, PEN…): hoy se escribe la
   tasa o el importe a mano. Otra fuente de tasas sería otra decisión (clave,
   coste, privacidad).

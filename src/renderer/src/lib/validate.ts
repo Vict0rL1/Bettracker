@@ -61,6 +61,7 @@ export type InputCode =
   | 'expenseCard'
   | 'expenseOriginal'
   | 'expenseRate'
+  | 'expenseRepeat'
   | 'cardName'
   | 'cardLast4'
   | 'cardKind'
@@ -299,6 +300,9 @@ export interface CleanExpense {
   category: ExpenseCategory
   note: string
   source: ExpenseSource
+  /** Migration 010: present only when the input had them (see ExpenseInput). */
+  repeats?: boolean
+  repeatOf?: string | null
 }
 
 export interface CleanCard {
@@ -326,6 +330,10 @@ export interface CleanBudget {
  * same sign as the amount; the code is an ISO code as stored (capitals); the
  * rate is rounded to 8 decimals and more than 0 once rounded. The amount is
  * NOT required to be original × rate: the user may type what the bank charged.
+ *
+ * Repeating every month (migration 010): `repeats` and `repeatOf` are kept only when the input has them, so a write
+ * made without them never names the columns. `repeats` is a boolean; `repeatOf` null or a template's id (lowercased);
+ * a template (repeats) is never an occurrence too.
  */
 export function normalizeExpense(input: ExpenseInput): CleanExpense {
   if (typeof input.date !== 'string' || !isValidDate(input.date)) throw new InputError('date', `"${String(input.date)}" is not a valid calendar date`)
@@ -355,6 +363,13 @@ export function normalizeExpense(input: ExpenseInput): CleanExpense {
     if (typeof input.cardId !== 'string' || !UUID_RE.test(input.cardId)) throw new InputError('expenseCard', 'Not a card id')
     cardId = input.cardId.toLowerCase()
   }
+  if (input.repeats !== undefined && typeof input.repeats !== 'boolean') throw new InputError('expenseRepeat', 'repeats is true or false')
+  let repeatOf: string | null | undefined = input.repeatOf
+  if (repeatOf !== undefined && repeatOf !== null) {
+    if (typeof repeatOf !== 'string' || !UUID_RE.test(repeatOf)) throw new InputError('expenseRepeat', 'Not an expense id')
+    repeatOf = repeatOf.toLowerCase()
+  }
+  if (input.repeats === true && typeof repeatOf === 'string') throw new InputError('expenseRepeat', 'A repeating expense is not an occurrence of another')
   return {
     date: input.date,
     amount,
@@ -365,7 +380,9 @@ export function normalizeExpense(input: ExpenseInput): CleanExpense {
     merchant: cleanText(input.merchant, MAX_MERCHANT_LENGTH),
     category: toCategory(input.category),
     note: cleanText(input.note, MAX_NOTE_LENGTH),
-    source: input.source === 'ai' ? 'ai' : 'manual'
+    source: input.source === 'ai' ? 'ai' : 'manual',
+    ...(input.repeats !== undefined ? { repeats: input.repeats } : {}),
+    ...(repeatOf !== undefined ? { repeatOf } : {})
   }
 }
 

@@ -65,7 +65,7 @@ describe('addManyOps — the rows of a scan', () => {
 
 /** Each table with a row that sets every field away from its default, so a field lost on the way shows. */
 const ROWS: [string, RowTableSpec<RowBase, unknown>, RowBase][] = [
-  ['expenses', ROW_SPECS[0] as unknown as RowTableSpec<RowBase, unknown>, { id: 'e1', date: '2026-11-05', amount: -12.5, originalAmount: -8.91, originalCurrency: 'USD', fxRate: 1.40291807, cardId: CARD, merchant: 'Café Central', category: 'food', note: 'with a croissant', source: 'ai', createdAt: T1, updatedAt: T2 } as RowBase],
+  ['expenses', ROW_SPECS[0] as unknown as RowTableSpec<RowBase, unknown>, { id: 'e1', date: '2026-11-05', amount: -12.5, originalAmount: -8.91, originalCurrency: 'USD', fxRate: 1.40291807, cardId: CARD, merchant: 'Café Central', category: 'food', note: 'with a croissant', source: 'ai', repeats: false, repeatOf: 'e0e0e0e0-0000-4000-8000-000000000001', createdAt: T1, updatedAt: T2 } as RowBase],
   ['expense-cards', ROW_SPECS[1] as unknown as RowTableSpec<RowBase, unknown>, { id: 'c1', name: 'Visa Oro', last4: '1234', kind: 'debit', archived: true, createdAt: T1, updatedAt: T2 } as RowBase],
   ['expense-budgets', ROW_SPECS[2] as unknown as RowTableSpec<RowBase, unknown>, { id: 'b1', scope: 'card', target: CARD, monthlyLimit: 250.5, createdAt: T1, updatedAt: T2 } as RowBase]
 ]

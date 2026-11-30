@@ -27,6 +27,8 @@ const expense = (n: number, over: Partial<Expense> = {}): Expense => ({
   category: 'coffee',
   note: '',
   source: 'manual',
+  repeats: false,
+  repeatOf: null,
   createdAt: stamp(1),
   updatedAt: stamp(1),
   ...over
@@ -123,6 +125,30 @@ describe('readBackup', () => {
     if (!read.ok) throw new Error(read.key)
     expect(read.backup.expenses).toEqual(full.expenses)
     for (const e of read.backup.expenses ?? []) expect(e).toMatchObject({ originalAmount: null, originalCurrency: null, fxRate: null })
+  })
+
+  it('keeps a series that repeats every month (010): the template’s flag and each occurrence’s template', () => {
+    const template = expense(6, { date: '2026-10-15', repeats: true })
+    const occurrence = expense(7, { date: '2026-11-15', repeatOf: template.id })
+    const made = makeBackup(bets, [], settings, { id: ME, email: null }, new Date('2026-11-18T09:00:00Z'), { ...extras, expenses: [template, occurrence, expense(1)] })
+    const text = JSON.stringify(made)
+    expect(JSON.parse(text).expenses[0]).toMatchObject({ repeats: true, repeatOf: null })
+    const read = readBackup(text)
+    if (!read.ok) throw new Error(read.key)
+    expect(read.backup.expenses).toEqual(made.expenses)
+    expect(read.backup.expenses?.find((e) => e.id === occurrence.id)).toMatchObject({ repeats: false, repeatOf: template.id })
+  })
+
+  it('a file from before 010 has neither: each expense reads as a plain one; nonsense in them drops that expense', () => {
+    const before010 = (full.expenses as Expense[]).map(({ repeats: _r, repeatOf: _o, ...e }) => e)
+    expect('repeats' in before010[0]).toBe(false)
+    const read = readBackup(JSON.stringify({ ...full, expenses: before010 }))
+    if (!read.ok) throw new Error(read.key)
+    expect(read.backup.expenses).toEqual(full.expenses)
+    for (const e of read.backup.expenses ?? []) expect(e).toMatchObject({ repeats: false, repeatOf: null })
+    const odd = readBackup(JSON.stringify({ ...full, expenses: [{ ...expense(8), repeats: 'yes' }, { ...expense(9), repeatOf: 'Netflix' }, expense(1)] }))
+    if (!odd.ok) throw new Error(odd.key)
+    expect(odd.backup.expenses?.map((e) => e.id)).toEqual([expense(1).id])
   })
 
   it('drops an expense whose original is only half there or makes no sense, like any other bad entry', () => {

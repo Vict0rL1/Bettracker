@@ -3,11 +3,13 @@ import type { Expense, ExpenseBudget, ExpenseCard } from '../../../../shared/typ
 import { currencyName } from '../../lib/currency'
 import { currentMonth, monthLabel, sameMonth, todayStr, type MonthKey } from '../../lib/dates'
 import { useLang } from '../../lib/i18n'
+import { repeatingIds, type DueRepeat } from '../../lib/repeat'
 import { budgetLines, categoryShares, drillFilter, expensesInMonth, pace, totalBudget, vsLastMonth, type Drill, type ExpenseFilter, type MonthSpend } from '../../lib/spend'
 import { ChevronLeftIcon, ChevronRightIcon } from '../icons'
 import BudgetsPanel from './BudgetsPanel'
 import CategoryBreakdown from './CategoryBreakdown'
 import ExpenseList from './ExpenseList'
+import RepeatsDue from './RepeatsDue'
 import SpendChart from './SpendChart'
 import SpendSummary from './SpendSummary'
 
@@ -40,6 +42,14 @@ export interface ExpensesViewProps {
   /** Expense settings at a section: the first-run card and the budgets (the menu's Expense settings opens it too). */
   onManage: (section: ExpenseSettingsSection) => void
   onExport: () => void
+  /** The repeating expenses due this month, less the ones put off here (lib/repeat.ts dueRepeats): the card above the figures. */
+  repeatsDue: readonly DueRepeat[]
+  /** Add this month's occurrence: the expense sheet, filled in from the template. */
+  onAddRepeat: (d: DueRepeat) => void
+  /** "Not now": hidden until next month, on this device. */
+  onLaterRepeat: (template: Expense) => void
+  /** "Stop": the template no longer repeats (with an Undo). */
+  onStopRepeat: (template: Expense) => void
 }
 
 const NO_FILTER: ExpenseFilter = { card: 'all', category: 'all', query: '' }
@@ -91,6 +101,7 @@ export default function ExpensesView(p: ExpensesViewProps) {
   const onCurrent = sameMonth(p.ym, currentMonth())
   const first = p.expensesLoaded && p.cardsLoaded && p.budgetsLoaded && p.expenses.length === 0 && p.cards.length === 0 && p.budgets.length === 0
   const name = currencyName(p.currency, lang)
+  const repeating = useMemo(() => repeatingIds(p.expenses), [p.expenses])
 
   return (
     <div className="view-panel expenses-view" role="tabpanel" id="view-panel-expenses" aria-labelledby="view-tab-expenses" tabIndex={-1}>
@@ -145,6 +156,10 @@ export default function ExpensesView(p: ExpensesViewProps) {
         </article>
       ) : (
         <>
+          {/* Only the month under way, and only with something due: otherwise nothing at all. */}
+          {onCurrent && p.repeatsDue.length > 0 && (
+            <RepeatsDue due={p.repeatsDue} currency={p.currency} onAdd={p.onAddRepeat} onLater={p.onLaterRepeat} onStop={p.onStopRepeat} />
+          )}
           <SpendSummary
             ym={p.ym}
             month={month}
@@ -189,6 +204,7 @@ export default function ExpensesView(p: ExpensesViewProps) {
             onDelete={p.onDelete}
             onExport={p.onExport}
             canExport={p.expensesLoaded && p.cardsLoaded && p.settingsLoaded && p.expenses.length > 0}
+            repeating={repeating}
           />
         </>
       )}

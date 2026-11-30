@@ -166,9 +166,13 @@ rows are never under it.
      [`009_expense_original_currency.sql`](supabase/migrations/009_expense_original_currency.sql)
      (an expense paid in another currency: three columns on `expenses` for
      what was paid, its currency and the rate; it runs after 008, and stops
-     with a message if 008 is missing). Not sure which you have run?
+     with a message if 008 is missing) and
+     [`010_recurring_expenses.sql`](supabase/migrations/010_recurring_expenses.sql)
+     (expenses that repeat every month: two columns on `expenses`; it runs
+     after 008, and stops with a message if 008 is missing). Not sure which
+     you have run?
      [`supabase/check_migrations.sql`](supabase/check_migrations.sql) is a
-     read-only query for the SQL editor that lists 002 to 009 with **yes** or
+     read-only query for the SQL editor that lists 002 to 010 with **yes** or
      **NO** next to each; it changes nothing. Your existing bets are untouched —
      old ones simply have no stake or odds recorded, and 003 gives each the
      status its result implies. Without 006 everything works, except that
@@ -183,7 +187,10 @@ rows are never under it.
      reads and shows everything, and budgets and the currency work, but an
      expense you add or edit waits on the device as **Update needed** (every
      such change names 009's columns): the view says which file to run, and
-     what waits is sent by itself once it has.
+     what waits is sent by itself once it has. Without 010 everything works
+     as before and nothing waits: only **Repeats every month** is missing from
+     the expense sheet, which says in its place that the file needs to run
+     (the app never sends 010's columns before it has seen them).
    - *Upgrading an install people are using?* Run the migrations **before**
      you deploy the new version. Devices still on the old version keep
      working in between: their writes carry no status, and 003 gives them the
@@ -296,7 +303,8 @@ app full before putting anything real in it: two months of a made-up
 person's bets (sixty, with a starting bankroll and a deposit) and everyday
 expenses in Canadian dollars (two cards, some paid in US dollars with their
 rate, a refund, rows read by AI, four budgets with one near its limit and
-one over). It is the same every time, dated back from today, and it replaces
+one over, and subscriptions that repeat every month, one of them still to
+add this month). It is the same every time, dated back from today, and it replaces
 whatever the demo holds (it asks first when there is anything to replace);
 the app then reloads on the view you were on. From there it is ordinary
 data: edit it, add to it, or **Start over**.
@@ -583,7 +591,8 @@ backups unchanged. More in `docs/casino-2026-11.md` (Spanish).
 The **Expenses** tab (next to **Bets**, under the header) is for everyday
 spending: a coffee, a taxi, the groceries. It needs migrations 008 and 009
 (see [setup](#1-create-the-supabase-project)); until they have run, the view
-says which one is missing and what you add waits on the device.
+says which one is missing and what you add waits on the device. Expenses that
+repeat every month need 010 as well.
 
 - **An expense** has a date, an amount, a card (or none), a merchant, a
   category (coffee, food & restaurants, groceries, transport, shopping,
@@ -629,6 +638,23 @@ says which one is missing and what you add waits on the device.
 - **Other currencies** — an expense can be paid in a currency that isn't
   yours: pick it next to the amount, and the app converts it (see
   [Other currencies and exchange rates](#other-currencies-and-exchange-rates)).
+- **Expenses that repeat every month** (a subscription, the rent) — tick
+  **Repeats every month** at the bottom of the expense sheet. From the next
+  month on, once its day has come (the 31st is the last day of a shorter
+  month), **Repeats this month** shows above the month's figures, one quiet
+  line each: "Netflix · $15.99 · Nov 15". **Add** opens the sheet filled in
+  from it on that day (amount, card, merchant, category, note; one paid in
+  another currency comes in that currency, with that day's rate), and what
+  you save is that month's expense; the line goes. **Not now** hides the
+  line until next month, on that device only. **Stop** ends the series, with
+  an **Undo**. Nothing is ever added by itself, and only the current month is
+  offered: a month the app wasn't opened in is not filled in afterwards. In
+  the list a small two-arrow mark follows the merchant of the first expense
+  of a series and of each month's one (a screen reader hears "repeats
+  monthly"). Opening one of those, the box is the series': unticking it
+  stops it.
+  Delete this month's one and the line comes back (Not now hides it). It
+  needs migration 010; without it the box isn't there and the sheet says so.
 - **The month** — four figures in one strip: what was spent, what is left of
   the budget, each card's share and the daily average. Under what was spent,
   one line compares it with **the month before**: day for day while the month
@@ -675,7 +701,9 @@ says which one is missing and what you add waits on the device.
   currency (`currency`); the last three are filled for an expense paid in
   another one (what was paid, in what, and the rate) and empty otherwise. They
   were added at the end, so a spreadsheet built on the first nine still reads
-  them where it expects. The bets' CSV is unchanged.
+  them where it expects. Whether an expense repeats is not in the CSV (it has
+  no ids to say which series a row belongs to; the full backup keeps it). The
+  bets' CSV is unchanged.
 
 ### Other currencies and exchange rates
 
@@ -899,7 +927,7 @@ Bettracker/
 ├── scripts/check-rates.mjs     # `npm run check:rates`: that check
 ├── supabase/
 │   ├── schema.sql              # run once in your Supabase project
-│   ├── migrations/             # 001–009, for installs made before each change
+│   ├── migrations/             # 001–010, for installs made before each change
 │   ├── check_migrations.sql    # read-only: which of them this project already has
 │   ├── functions/extract-expenses/  # the Edge Function that reads receipts with Claude (optional)
 │   ├── config.toml             # Supabase CLI settings: that function's gateway JWT check off
@@ -1030,7 +1058,7 @@ Deposits and withdrawals live in `bankroll_moves` (migration 005): `id`
 conflict key, as for bets). The starting bankroll and the unit size are
 settings (`user_settings`, migration 004).
 
-The expenses (migrations 008 and 009) live in three tables, each row with an `id`
+The expenses (migrations 008, 009 and 010) live in three tables, each row with an `id`
 generated on the device, its `user_id`, `created_at` and `updated_at` (the
 conflict key, as for bets). Each table is locked to its user by row-level
 security, and a deleted row stays deleted (007):
@@ -1047,7 +1075,10 @@ security, and a deleted row stays deleted (007):
   one whose card isn't there shows as "No card"), `merchant`, `category` (one
   of the fixed keys: `coffee`, `food`, `groceries`, `transport`, `shopping`,
   `entertainment`, `health`, `home`, `subscriptions`, `travel`, `other`),
-  `note` and `source` (`manual` or `ai`).
+  `note`, `source` (`manual` or `ai`), and `repeats` and `repeat_of`
+  (migration 010: `repeats` is true on the first expense of a series that
+  comes back every month, and `repeat_of` is that expense's id on each later
+  one; no foreign key, so an occurrence can outlive its template).
 - `expense_cards`: `name` (1 to 40 characters), `last4` (4 digits or empty),
   `kind` (`credit` or `debit`) and `archived`.
 - `expense_budgets`: `scope` (`total`, `card` or `category`), `target` (empty
@@ -1085,7 +1116,8 @@ withdrawal, the settings, and the expenses with their cards and budgets:
 "bets", "moves", "settings", "expenses", "expenseCards", "expenseBudgets" }`
 (the expenses' currency is one of the settings, `expenseCurrency`; an expense
 paid in another currency carries its `originalAmount`, `originalCurrency`
-and `fxRate`, which a backup from before them simply lacks). It is
+and `fxRate`, and every expense its `repeats` and `repeatOf`, which a backup
+from before them simply lacks). It is
 offered once all of that has loaded on the device. The expense lists came
 later and are optional, so a backup from before them still restores, and an
 older version of the app reads a new backup and ignores them. **This version

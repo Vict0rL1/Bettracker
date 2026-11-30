@@ -7,9 +7,10 @@ import { merchantLabel, paidInAnother } from '../../lib/expenseForm'
 import { rateText } from '../../lib/fx'
 import { useLang } from '../../lib/i18n'
 import { useMoney } from '../../lib/money'
+import { showsRepeat } from '../../lib/repeat'
 import { cardFilterChoices, filterExpenses, groupExpensesByDay, listSummary, NO_CARD, type ExpenseFilter } from '../../lib/spend'
 import { NARROW, useMedia } from '../../lib/useMedia'
-import { CloseIcon, DownloadIcon, PencilIcon, TrashIcon } from '../icons'
+import { CloseIcon, DownloadIcon, PencilIcon, RepeatIcon, TrashIcon } from '../icons'
 import CategoryIcon from './CategoryIcon'
 
 interface Props {
@@ -30,6 +31,8 @@ interface Props {
   onDelete: (e: Expense) => void
   onExport: () => void
   canExport: boolean
+  /** The templates that still repeat every month (lib/repeat.ts): their rows and their occurrences' carry a quiet mark. */
+  repeating: ReadonlySet<string>
 }
 
 /** Rows shown at first, and added by each "Show more". */
@@ -47,7 +50,7 @@ const PAGE = 60
  * per card or category, each with its ×), how many and how much, and has
  * Show all; the heading says it too, for whoever lands on it.
  */
-export default function ExpenseList({ listRef, ym, expenses, cards, cardsLoaded, currency, filter, onFilter, loaded, offline, onEdit, onDelete, onExport, canExport }: Props) {
+export default function ExpenseList({ listRef, ym, expenses, cards, cardsLoaded, currency, filter, onFilter, loaded, offline, onEdit, onDelete, onExport, canExport, repeating }: Props) {
   const { t, tn } = useLang()
   const money = useMoney()
   const narrow = useMedia(NARROW)
@@ -116,6 +119,15 @@ export default function ExpenseList({ listRef, ym, expenses, cards, cardsLoaded,
       {e.amount < 0 && <span className="visually-hidden"> ({t('explist.refund')})</span>}
     </>
   )
+
+  /** A template that repeats, or an occurrence of one: a small glyph, said as words to a screen reader. */
+  const repeatMark = (e: Expense) =>
+    showsRepeat(e, repeating) ? (
+      <span className="exp-repeat">
+        <RepeatIcon />
+        <span className="visually-hidden">, {t('explist.repeats')}</span>
+      </span>
+    ) : null
 
   /** What was paid, for an expense paid in another currency: "USD 12.00", with the rate in its tooltip. */
   const originalCell = (e: Expense) => {
@@ -202,12 +214,15 @@ export default function ExpenseList({ listRef, ym, expenses, cards, cardsLoaded,
                 <ul className="exp-items">
                   {day.items.map((e) => {
                     const merchant = merchantLabel(e.merchant, t)
+                    // The button's label is its name: the repeat mark's words go in it.
+                    const label = t('explist.edit', { merchant, date: humanDate(e.date) }) + (showsRepeat(e, repeating) ? `, ${t('explist.repeats')}` : '')
                     return (
                       <li key={e.id} className="exp-item" data-id={e.id}>
-                        <button type="button" className="exp-item-open" aria-label={t('explist.edit', { merchant, date: humanDate(e.date) })} onClick={() => onEdit(e)}>
+                        <button type="button" className="exp-item-open" aria-label={label} onClick={() => onEdit(e)}>
                           <CategoryIcon category={toCategory(e.category)} />
                           <span className="exp-item-top">
                             <span className={`exp-item-merchant${e.merchant.trim() === '' ? ' is-none' : ''}`}>{merchant}</span>
+                            {repeatMark(e)}
                             {e.source === 'ai' && <span className="tag exp-ai">{t('explist.ai')}</span>}
                             <span className={`exp-item-amount${e.amount < 0 ? ' refund' : ''}`}>{amountCell(e)}</span>
                           </span>
@@ -257,6 +272,7 @@ export default function ExpenseList({ listRef, ym, expenses, cards, cardsLoaded,
                           <span className={`exp-merchant-text${e.merchant.trim() === '' ? ' is-none' : ''}`} title={e.merchant || undefined}>
                             {merchant}
                           </span>
+                          {repeatMark(e)}
                           {e.source === 'ai' && <span className="tag exp-ai">{t('explist.ai')}</span>}
                         </td>
                         <td className="exp-cat">

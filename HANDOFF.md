@@ -67,13 +67,17 @@ Luego, por este orden (ver "Orden de despliegue seguro" justo debajo):
    gasto pagado en otra moneda, lo pagado, su moneda y la tasa; sin ella todo
    se ve y los presupuestos y la moneda funcionan, pero cada gasto que se
    añada o edite espera en el dispositivo como «Falta actualizar», y la vista
-   Gastos dice qué archivo falta). Todas son aditivas y re-ejecutables (`if
-   not exists`, `drop … if exists` antes de cada constraint, policy y
-   trigger). `supabase/schema.sql` contiene lo mismo acumulado por si
+   Gastos dice qué archivo falta) → `010_recurring_expenses.sql` (después de
+   la 008, y se para con un mensaje si falta: dos columnas en `expenses` para
+   los gastos que se repiten cada mes, `repeats` y `repeat_of`; sin ella todo
+   funciona como antes y nada espera, solo falta la casilla «Se repite cada
+   mes», y la hoja de gasto dice qué archivo falta). Todas son aditivas y
+   re-ejecutables (`if not exists`, `drop … if exists` antes de cada
+   constraint, policy y trigger). `supabase/schema.sql` contiene lo mismo acumulado por si
    prefieres ejecutar un solo archivo. La 001 ya estaba aplicada antes de
    este trabajo. **Para saber cuáles faltan**: pegar
    `supabase/check_migrations.sql` en el editor SQL; solo lee, y lista de la
-   002 a la 009 con «yes» o «NO».
+   002 a la 010 con «yes» o «NO».
 2. **Lectura con IA (opcional)**, después de la 008 y la 009 y antes de
    publicar la app. Es la Edge Function `extract-expenses`; se despliega con la CLI de
    Supabase desde la raíz del repositorio (todo lo que necesita está bajo
@@ -219,6 +223,14 @@ Luego, por este orden (ver "Orden de despliegue seguro" justo debajo):
   aviso, no uno por reintento; la vista Gastos muestra un aviso fijo con el
   nombre del archivo) y se envían solas en cuanto corre la 009. Nunca se
   rechazan ni se pierden. Los borrados de gastos sí pasan.
+- **La 010 tampoco hace falta para arrancar, y sin ella nada espera.** La app
+  no nombra `repeats` ni `repeat_of` hasta haberlas visto (una lectura de esas
+  dos columnas, limitada a una fila, en cuanto la tabla de gastos responde;
+  visto una vez, se recuerda en el dispositivo). Mientras tanto la casilla
+  «Se repite cada mes» no sale y la hoja de gasto dice qué archivo falta; las
+  altas y ediciones van como siempre. Una app anterior que escribe en una base
+  con la 010 no nombra las columnas: sus altas son gastos normales y sus
+  ediciones no tocan una serie.
 - Las comprobaciones de esto contra un Postgres real están en
   `supabase/tests/` (ver "Cómo probar").
 
@@ -267,7 +279,7 @@ tirar, y la suite e2e.
 
 `supabase/tests/run.sh` monta la base de tres formas: (A) el esquema con el
 que se publicó la app (`supabase/tests/original_schema.sql`) con filas,
-subido con las migraciones 001→009, cada una dos veces (y, tras cada una,
+subido con las migraciones 001→010, cada una dos veces (y, tras cada una,
 comprueba que `supabase/check_migrations.sql` dice «yes» justo para las que
 ya han corrido); (B) lo mismo subido
 con `schema.sql` dos veces; (C) una instalación desde cero con `schema.sql`
@@ -276,7 +288,8 @@ escribe una versión antigua (sin `status`). En A y B comprueba el backfill;
 en C, el trigger; en las tres, las escrituras de versiones antiguas y
 nuevas, las constraints y, para `bankroll_moves` y las tres tablas de gastos
 (sección 11 de `checks.sql`; la 12 es la 009: las tres columnas del gasto en
-otra moneda, sus cinco constraints, una app anterior que no las nombra), la
+otra moneda, sus cinco constraints, una app anterior que no las nombra; la 13
+es la 010: las dos columnas de los gastos que se repiten, sin FK), la
 regla de conflicto, la cascada al borrar el
 usuario y las policies ejercidas como un usuario
 conectado (rol `authenticated`, que crea `stubs.sql`; por eso necesita un
@@ -303,7 +316,10 @@ una base sin la 004 ni la 005; `'behind-005'`, con la 004 y sin la 005
 (`e2e:migrated-005` la "ejecuta"); `'behind-008'`, con la 004, la 005 y la
 007 y sin la 008 (`e2e:migrated-008`); `'behind-009'`, con todo hasta la 008
 y sin la 009 (`e2e:migrated-009`: sin ella las lecturas de gastos no traen
-las tres columnas y una escritura que las nombre recibe PGRST204). La opción
+las tres columnas y una escritura que las nombre recibe PGRST204);
+`'behind-010'`, con todo hasta la 009 y sin la 010 (`e2e:migrated-010`: las
+lecturas no traen `repeats` ni `repeat_of`, una lectura que los selecciona
+recibe 42703 y una escritura que los nombra, PGRST204). La opción
 `fx` hace que el harness conteste por el servicio de tasas de cambio
 (`api.frankfurter.dev`; por defecto 1 USD = 1,4 CAD, con modos `fail`,
 `offline`, `unsupported`, `garbage` y `delayMs`; `setFx` lo cambia a mitad
@@ -322,6 +338,67 @@ recibo» de la hoja) y `openExpenseSettings` (menú ☰ → Ajustes de gastos). 
 Playwright llegara a `localhost`; en CI no.
 
 ## Qué cambió, por fases
+
+### Gastos que se repiten (noviembre 2026)
+
+Petición del dueño: que las suscripciones y el alquiler vuelvan cada mes sin
+escribirlos otra vez. Detalle en `docs/expenses-2026-11.md`, «Gastos que se
+repiten cada mes».
+
+- **Migración 010** (`010_recurring_expenses.sql`, aditiva, re-ejecutable,
+  después de la 008): `expenses.repeats` (`boolean not null default false`,
+  en la **plantilla**, el primer gasto de la serie) y `expenses.repeat_of`
+  (`uuid`, en cada **repetición**: el id de la plantilla; sin FK). RLS igual.
+  En `schema.sql`, `check_migrations.sql` y la sección 13 de `checks.sql`.
+- **Sin la 010 la app funciona como hoy**: nunca envía esas columnas
+  (`ExpenseInput.repeats`/`repeatOf` son opcionales y `toColumns` solo los
+  escribe si vienen), y solo los añade cuando ha visto la 010
+  (`data/migration010.ts`: una lectura de las dos columnas, `limit(1)`, en
+  cuanto la tabla de gastos responde; «sí» se recuerda por usuario en el
+  dispositivo). Sin ella la casilla no sale y la hoja lo dice en una línea
+  discreta. **Sin aviso fijo**: como nada se envía, nada espera.
+- **La regla** (`lib/repeat.ts`, pura): una plantilla toca este mes si su
+  mes es anterior, ningún gasto de su serie está fechado este mes y hoy es su
+  día o posterior (el 31 es el último día de un mes más corto). **Solo el
+  mes en curso**: no se rellenan meses pasados.
+- **Hoja de gasto**: la casilla «Se repite cada mes» antes de guardar (44 px
+  en el teléfono). En una repetición es la de su plantilla (cambiarla para o
+  reanuda la serie); sin plantilla, no sale.
+- **Vista Gastos**: «Se repiten este mes», sobre la franja, solo el mes en
+  curso y solo si algo toca: «Netflix · $15.99 · 15 nov» con **Añadir** (la
+  hoja rellena desde la plantilla en su fecha de este mes; en otra moneda,
+  con la tasa de ese día), **Ahora no** (hasta fin de mes, en el dispositivo,
+  `localStorage` con try/catch) y **Dejar de repetir** (con Deshacer).
+- **Lista**: un icono de dos flechas tras el comercio de las plantillas que
+  se repiten y de sus repeticiones, con «se repite cada mes» para el lector
+  de pantalla. Nada más cambia en las filas.
+- **Copia completa**: lleva `repeats` y `repeatOf` (una copia de antes se lee
+  sin ellos). **El CSV de gastos no cambia** (sin ids, `repeat_of` no le
+  diría nada a una hoja de cálculo).
+- **Demo**: las suscripciones del mes pasado son plantillas y las de este mes
+  sus repeticiones; Disney+ (en lugar del Tim Hortons del día 3 del mes
+  pasado) queda por añadir, así que la tarjeta sale cualquier día. De paso,
+  los presupuestos total y de la Visa suben a 1.600 y 1.100: a fin de mes
+  pasaban del 80 % y la e2e de la demo («un solo presupuesto cerca»)
+  fallaba en los últimos días de cada mes.
+
+**Cómo se probó.** `npm run typecheck`, `npx vitest run` (1744 en 64
+archivos: nuevos `repeat.test.ts` y `migration010.test.ts`; casos en
+`rowTable`, `rowStorage`, `validate`, `backup`, `fakeSupabase` y `sample`),
+`npm run build`, `bash supabase/tests/run.sh` (las tres variantes con la 010)
+y la suite e2e completa, 322 (las 317 de antes y `e2e/expenses-repeat.spec.ts`,
+5, con el reloj del navegador fijo: al mes siguiente la tarjeta, Añadir, la
+marca, desmarcar para la serie, Dejar de repetir + Deshacer, Ahora no y adónde
+va el foco, una plantilla en USD con la tasa del nuevo día, el backend
+`'behind-010'` y español a 320 px). Capturas a 393 y 1280 px, en oscuro y claro, en español. Los totales
+de pruebas de «Cómo probar» y del mapa de archivos se dejan para cuando se
+junte con «Cuatro mejoras pequeñas», que también añade pruebas.
+**Expectativas que cambian a propósito**: los gastos de prueba de
+`rowTable`, `rowStorage`, `rowOps`, `backup`, `expenseCsv`, `expenseForm`,
+`expenseReview` y `spend` (unitarios) llevan `repeats: false` y `repeatOf:
+null` (en `rowOps`, la fila «con todo lejos de su valor por defecto» es una
+repetición); `sample.test.ts` exige además que solo los presupuestos de
+suscripciones y de ocio destaquen. Ninguna e2e anterior cambió.
 
 ### Revisión en el iPhone (noviembre 2026)
 
@@ -1385,6 +1462,7 @@ src/renderer/src/lib/
                                         y tarjeta); la revisión de lo leído por la IA
   cardMatch.ts  tarjeta por últimos 4 dígitos o nombre
   expenseCsv.ts CSV de gastos
+  repeat.ts     gastos que se repiten cada mes: cuándo toca una plantilla, su fecha, la marca, la hoja rellena
   scanImage.ts, scanImageDom.ts         la imagen a escanear: tamaño, tipo, JPEG
 src/renderer/src/demo/
   fakeSupabase.ts   el Supabase falso de la demo y de la suite e2e
@@ -1408,6 +1486,7 @@ src/renderer/src/data/
   expenseLast.ts                          última tarjeta, categoría y otra moneda usadas en el dispositivo
   fxRates.ts                              tasas de cambio: la petición, la caché del dispositivo, qué se usa sin conexión
   extract.ts                              llamada a la Edge Function extract-expenses
+  migration010.ts, repeatLater.ts         si la base tiene la 010 (y se recuerda); «Ahora no» de este mes
 src/renderer/src/lib/betForm.ts     los problemas de cada casilla, en palabras; rechazos
 src/renderer/src/lib/importPlan.ts  revisión de una importación: duplicados, huella del archivo
 src/renderer/src/lib/backup.ts      copia completa: formato, validación, plan de restauración
@@ -1428,7 +1507,7 @@ src/renderer/src/components/expenses/
   ExpensesView, SpendSummary, SpendChart(+Inner), BudgetsPanel, CategoryBreakdown,
   ExpenseList, ExpenseSheet, ScanPanel, ScanReview, ExpenseSettings, CardsEditor,
   BudgetEditor, CurrencyPicker, useDialog, useRates (las tasas que pide una hoja o una revisión), fxText,
-  CategoryIcon (los once iconos de categoría)
+  CategoryIcon (los once iconos de categoría), RepeatsDue («Se repiten este mes»)
 e2e/*.spec.ts                       317 comprobaciones (mobile.spec.ts: el móvil;
                                     setup.spec.ts y login.spec.ts: el .env y el inicio de sesión;
                                     resilience.spec.ts: pestañas, almacenamiento, fallos del servidor,
@@ -1436,7 +1515,7 @@ e2e/*.spec.ts                       317 comprobaciones (mobile.spec.ts: el móvi
                                     expenses.spec.ts y expenses-sync.spec.ts: los gastos;
                                     expenses-fx.spec.ts: los gastos en otra moneda)
 e2e/urls.ts                         los puertos de la suite (E2E_PORT, E2E_DEMO_PORT, E2E_DEV_PORT)
-supabase/migrations/00{2,3,4,5,6,7,8,9}_*.sql, supabase/schema.sql
+supabase/migrations/0{02,03,04,05,06,07,08,09,10}_*.sql, supabase/schema.sql
 supabase/check_migrations.sql       consulta de solo lectura: qué migraciones tiene ya el proyecto
 scripts/check-rates.mjs             `npm run check:rates`: el servicio de tasas real, leído con lib/fx.ts
 .github/workflows/rates-contract.yml  ese chequeo, aparte del CI (a mano y en PR que tocan las tasas)
