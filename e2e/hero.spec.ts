@@ -175,6 +175,28 @@ test.describe('the strip: P/L, bankroll, pending', () => {
     await expect(page.locator(NO_TIP)).toHaveCount(0)
   })
 
+  test('no ROI tip where a default stake would change nothing: casino plays logged by balance, pending bets, free bets', async ({ page }) => {
+    // Only casino plays (no wager): a default stake never fills those in.
+    await boot(page, {
+      entries: [
+        entry({ id: 'c1', date: '2026-08-01', amount: 32.4, sport: 'Casino', betType: 'Limbo', book: 'Stake' }),
+        entry({ id: 'c2', date: '2026-08-02', amount: -50, sport: 'Casino', betType: 'Dice', book: 'Stake' })
+      ],
+      settings: {}
+    })
+    await expect(page.locator('.roi-card .life-value')).toHaveText('—')
+    await expect(page.locator(NO_TIP)).toHaveCount(0)
+  })
+
+  test('no ROI tip when the stakes are there but nothing has settled yet, or every stake is a free bet', async ({ page }) => {
+    await boot(page, {
+      entries: [entry({ id: 'p1', date: '2026-08-01', amount: 0, status: 'pending', stake: 40 }), entry({ id: 'f1', date: '2026-08-02', amount: 25, stake: 0 })],
+      settings: {}
+    })
+    await expect(page.locator('.roi-card .life-value')).toHaveText('—')
+    await expect(page.locator(NO_TIP)).toHaveCount(0)
+  })
+
   test('no ROI tip with no bets at all (the first steps say it)', async ({ page }) => {
     await boot(page, { entries: [], settings: {} })
     await expect(page.locator('.roi-card .stat-sub')).toHaveText('Log a bet with its stake to see ROI')

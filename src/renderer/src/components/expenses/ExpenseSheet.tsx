@@ -40,6 +40,12 @@ import { useRates } from './useRates'
 
 export type ScanBlocked = 'offline' | 'signed_out' | 'loading' | null
 
+/** The repeat box, handed over to "Add card" and back: its value, and whether the user changed it. */
+export interface RepeatBox {
+  repeats: boolean
+  touched: boolean
+}
+
 export interface ExpenseSheetProps {
   /** The expense being edited, or null to add one. */
   editing: Expense | null
@@ -67,7 +73,9 @@ export interface ExpenseSheetProps {
   onDelete: (e: Expense) => Promise<void>
   onAddMany: (inputs: ExpenseInput[]) => Promise<void>
   /** Hand the draft over to Expense settings to add a card; the sheet comes back with it. */
-  onManageCards: (draft: ExpenseDraft) => void
+  onManageCards: (draft: ExpenseDraft, repeat: RepeatBox) => void
+  /** The repeat box as it was when the sheet was handed over to "Add card" (comes back with the draft). */
+  repeatBack?: RepeatBox | null
   onClose: () => void
   /** The database has migration 010: "Repeats every month" shows. Without it nothing of a series is ever sent. */
   repeatsOn?: boolean
@@ -166,7 +174,10 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
   const seriesId = editing ? editing.repeatOf : (occurrence?.template.id ?? null)
   const template = seriesId === null ? null : (p.existing.find((e) => e.id === seriesId) ?? null)
   const repeatBox = repeatsOn && (seriesId === null || template !== null)
-  const [repeats, setRepeats] = useState(() => (template ? template.repeats : (editing?.repeats ?? false)))
+  const [repeats, setRepeats] = useState(() => p.repeatBack?.repeats ?? (template ? template.repeats : (editing?.repeats ?? false)))
+  // Only a box the user changed is written: an untouched one must not undo a change another device made to the
+  // series (or to this expense) while the sheet was open.
+  const [repeatsTouched, setRepeatsTouched] = useState(() => p.repeatBack?.touched ?? false)
   const [shown, setShown] = useState<ReadonlySet<Field>>(new Set())
   const [refusal, setRefusal] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -221,12 +232,14 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
   }, [stage])
 
   // ---- a pasted or dropped image (add mode, scanning allowed, form or scan stage) ----
-  const live = useRef({ stage, phase: scan.phase, editing, scanBlocked, start: scan.start })
-  live.current = { stage, phase: scan.phase, editing, scanBlocked, start: scan.start }
+  // No scan from an edit, nor from this month's occurrence of a repeating expense (the reading adds plain rows).
+  const noScan = editing !== null || occurrence !== null
+  const live = useRef({ stage, phase: scan.phase, noScan, scanBlocked, start: scan.start })
+  live.current = { stage, phase: scan.phase, noScan, scanBlocked, start: scan.start }
   useEffect(() => {
     const take = (file: File | undefined): boolean => {
       const s = live.current
-      if (!file || s.editing || s.scanBlocked) return false
+      if (!file || s.noScan || s.scanBlocked) return false
       if (!(s.stage === 'form' || (s.stage === 'scan' && s.phase !== 'reading'))) return false
       setStage('scan')
       s.start(file)
@@ -324,10 +337,11 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
       const typed = draftToInput(d, editing?.source ?? 'manual', main, fx)
       // 010's two only once the database is known to have them: an occurrence names its template, anything else says
       // whether it repeats.
-      const input: ExpenseInput = !repeatsOn ? typed : seriesId !== null ? { ...typed, repeats: false, repeatOf: seriesId } : { ...typed, repeats, repeatOf: null }
+      const own = repeatsTouched ? repeats : (editing?.repeats ?? repeats)
+      const input: ExpenseInput = !repeatsOn ? typed : seriesId !== null ? { ...typed, repeats: false, repeatOf: seriesId } : { ...typed, repeats: own, repeatOf: null }
       if (editing) await p.onUpdate(editing.id, input)
       else await p.onAdd(input)
-      if (repeatBox && template && template.repeats !== repeats) await p.onSetRepeats?.(template, repeats)
+      if (repeatBox && template && repeatsTouched && template.repeats !== repeats) await p.onSetRepeats?.(template, repeats)
       p.onClose()
     } catch (err) {
       setRefusal(refusalText(err, t))
@@ -366,7 +380,7 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
     ) : selectable.length === 0 ? (
       <p className="hint exp-add-card-hint">
         <span>{t('exp.addCardHint')}</span>
-        <button type="button" className="btn btn-ghost exp-add-card" onClick={() => p.onManageCards(d)}>
+        <button type="button" className="btn btn-ghost exp-add-card" onClick={() => p.onManageCards(d, { repeats, touched: repeatsTouched })}>
           {t('expset.addCard')}
         </button>
       </p>
@@ -395,7 +409,8 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
 
   const form = (
     <form className="exp-form" noValidate onSubmit={(e) => void submit(e)}>
-      {!editing && (
+      {/* Not from this month's occurrence of a repeating expense: the reading adds plain rows, unlinked. */}
+      {!editing && !occurrence && (
         <div className="exp-scan-row">
           <button
             type="button"
@@ -610,7 +625,10 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
               className="exp-repeats"
               checked={repeats}
               aria-describedby={seriesId !== null ? `${fieldId}-series` : undefined}
-              onChange={(e) => setRepeats(e.target.checked)}
+              onChange={(e) => {
+                setRepeats(e.target.checked)
+                setRepeatsTouched(true)
+              }}
             />
             {t('exp.repeats')}
           </label>

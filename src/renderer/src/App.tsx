@@ -108,7 +108,8 @@ import { cardBudget, monthSpend } from './lib/spend'
 import { budgetId } from './lib/stableId'
 import { loadView, saveView, type AppView } from './lib/view'
 import { intentView, settleIntent, startIntent, type AddIntent } from './lib/intent'
-import type { QuickKind } from './lib/casino'
+import { isCasinoBet, type QuickKind } from './lib/casino'
+import type { RepeatBox } from './components/expenses/ExpenseSheet'
 
 // The expenses' screens, Recharts with them, load only when the Expenses view
 // (or one of its sheets) opens: the bets' first paint never waits for them.
@@ -117,9 +118,11 @@ const ExpenseSheet = lazy(() => import('./components/expenses/ExpenseSheet'))
 const ExpenseSettings = lazy(() => import('./components/expenses/ExpenseSettings'))
 
 /** The expense sheet: adding (by hand or with its Scan receipt; a draft handed back from Expense settings), or editing one. */
-type ExpenseSheetState = { kind: 'add'; draft?: ExpenseDraft; preferCardId?: string; /** Opened at its scan stage (a ?add=scan link). */ scan?: boolean } | { kind: 'edit'; id: string }
+/** What an "Add card" handover brings back to the sheet: what was typed, the card added, the repeat box. */
+type SheetBack = { draft?: ExpenseDraft; preferCardId?: string; repeatBack?: RepeatBox }
+type ExpenseSheetState = ({ kind: 'add'; /** Opened at its scan stage (a ?add=scan link). */ scan?: boolean } | { kind: 'edit'; id: string }) & SheetBack
 /** This month's occurrence of a repeating expense, added from "Repeats this month": its template, on the day it is due. */
-type RepeatSheetState = { kind: 'repeat'; templateId: string; date: string }
+type RepeatSheetState = { kind: 'repeat'; templateId: string; date: string } & SheetBack
 
 const kindOf = (amount: number): 'deposit' | 'withdrawal' => (amount > 0 ? 'deposit' : 'withdrawal')
 
@@ -189,8 +192,10 @@ export default function App() {
   }, [])
   const [expenseSheet, setExpenseSheet] = useState<ExpenseSheetState | RepeatSheetState | null>(null)
   const [expenseSettings, setExpenseSettings] = useState<ExpenseSettingsSection | null>(null)
-  // The draft of an add sheet handed over to "Add card" (memory only, never storage), and the card added meanwhile.
-  const resumeRef = useRef<{ draft: ExpenseDraft; addedCardId: string | null } | null>(null)
+  // The sheet handed over to "Add card" (memory only, never storage): which one it was (an add, an edit, this month's
+  // occurrence of a repeating expense), what was typed, its repeat box, and the card added meanwhile. It comes back as
+  // the same sheet: an edit stays an edit, an occurrence keeps its template.
+  const resumeRef = useRef<{ sheet: ExpenseSheetState | RepeatSheetState; draft: ExpenseDraft; repeatBack: RepeatBox; addedCardId: string | null } | null>(null)
   // The newest updatedAt seen per budget id, so a budget set again after it was cleared is stamped past its tombstone.
   const budgetSeen = useRef(new Map<string, string>())
   // The imports made on this device (see data/imports.ts), as last read.
@@ -346,6 +351,9 @@ export default function App() {
   }, [])
   const ranged = useMemo(() => filterRange(bets ?? [], range, todayStr()), [bets, range])
   const scoped = useMemo(() => summarize(ranged), [ranged])
+  // A settled sports bet in the range with no stake: what a default stake would have filled in (casino plays, free
+  // bets and pending ones aside), and so what the ROI card's tip is about.
+  const stakeMissing = useMemo(() => ranged.some((b) => !isCasinoBet(b) && (b.status === 'won' || b.status === 'lost') && b.stake === null), [ranged])
   const rangeName = range.kind === 'all' ? null : t(`range.${range.kind}`)
   const historyRange = useMemo(() => (rangeName === null ? null : { name: rangeName, bounds: rangeBounds(range, todayStr()) }), [range, rangeName])
 
@@ -711,8 +719,8 @@ export default function App() {
   }, [activeUserId, repeatMonth])
   // What is due this month: only with 010 seen and the list loaded (a template not yet loaded is not "not due").
   const repeatsDue = useMemo(
-    () => (has010 && expenses.loaded ? dueRepeats(expenses.rows, repeatToday).filter((d) => !laterIds.includes(d.template.id)) : []),
-    [has010, expenses.loaded, expenses.rows, laterIds, repeatToday]
+    () => (has010 && expenses.loaded && cards.loaded ? dueRepeats(expenses.rows, repeatToday).filter((d) => !laterIds.includes(d.template.id)) : []),
+    [has010, expenses.loaded, cards.loaded, expenses.rows, laterIds, repeatToday]
   )
 
   /** The template's own flag: a series stopped, or started again. */
@@ -1424,7 +1432,7 @@ export default function App() {
     const r = resumeRef.current
     if (r) {
       resumeRef.current = null
-      setExpenseSheet({ kind: 'add', draft: r.draft, preferCardId: r.addedCardId ?? undefined })
+      setExpenseSheet({ ...r.sheet, draft: r.draft, preferCardId: r.addedCardId ?? undefined, repeatBack: r.repeatBack })
     }
   }
 
@@ -1530,6 +1538,7 @@ export default function App() {
               onResetMonth={() => setYm(currentMonth())}
               defaultStake={settingsLoaded ? settings.defaultStake : undefined}
               onSetDefaultStake={() => openSettings('defaultStake')}
+              stakeMissing={stakeMissing}
             />
 
             <div className="grid-mid">
@@ -1754,8 +1763,9 @@ export default function App() {
                 // A new sheet for each thing it opens on: fresh boxes, fresh stage.
                 key={expenseSheet.kind === 'edit' ? `edit|${expenseSheet.id}` : expenseSheet.kind === 'repeat' ? `repeat|${expenseSheet.templateId}` : 'add'}
                 editing={editingExpense}
-                draft={expenseSheet.kind === 'add' ? (expenseSheet.draft ?? null) : null}
-                preferCardId={expenseSheet.kind === 'add' ? (expenseSheet.preferCardId ?? null) : null}
+                draft={expenseSheet.draft ?? null}
+                preferCardId={expenseSheet.preferCardId ?? null}
+                repeatBack={expenseSheet.repeatBack ?? null}
                 startAt={expenseSheet.kind === 'add' && expenseSheet.scan ? 'scan' : undefined}
                 cards={cards.rows}
                 cardsLoaded={cards.loaded}
@@ -1769,8 +1779,11 @@ export default function App() {
                 onUpdate={handleUpdateExpense}
                 onDelete={handleDeleteExpense}
                 onAddMany={handleAddExpenses}
-                onManageCards={(draft) => {
-                  resumeRef.current = { draft, addedCardId: null }
+                onManageCards={(draft, repeatBack) => {
+                  const { draft: _d, preferCardId: _p, repeatBack: _r, ...rest } = expenseSheet
+                  // An add opened at the scan (a ?add=scan link) comes back on its form, where it was left.
+                  const sheet = rest.kind === 'add' ? { kind: 'add' as const } : rest
+                  resumeRef.current = { sheet, draft, repeatBack, addedCardId: null }
                   setExpenseSheet(null)
                   setExpenseSettings('cards')
                 }}
