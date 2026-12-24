@@ -220,6 +220,19 @@ body {
   padding: env(safe-area-inset-top) 0 0;
 }
 
+/* The page scrolls under the iPhone's clock and battery (the installed app
+   draws behind them): a strip keeps the text from running into them. Dark in
+   both themes, as iOS draws them in white here. 0px tall without a notch;
+   over the open menu, under the dialogs. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top);
+  background: #0e0f11;
+  z-index: 46;
+}
+
 /* cv05: an l with a tail, so l, I and 1 differ in odds and notes. Tabular
    figures come only from font-variant-numeric: a font-feature-settings list
    on a child would replace this one, not add to it. */
@@ -516,6 +529,10 @@ h2 {
   min-height: 28px;
   padding: 0 10px;
   font-size: var(--fs-sm);
+}
+
+.btn > svg {
+  flex-shrink: 0;
 }
 
 .boot {
@@ -2354,10 +2371,6 @@ tbody tr:last-child td {
   .modal-actions .spacer {
     display: none;
   }
-
-  .bd-list {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* ---------- toast ---------- */
@@ -2395,6 +2408,11 @@ tbody tr:last-child td {
   animation:
     rise-in var(--dur-md) var(--ease-out),
     toast-out 180ms var(--ease-exit) 4020ms forwards;
+}
+
+/* Read with the mouse on it, or reached with the keyboard: it stays (Toast.tsx). */
+.toast.is-held {
+  animation: none;
 }
 
 .toast:has(.toast-action) {
@@ -2444,8 +2462,9 @@ tbody tr:last-child td {
   white-space: nowrap;
 }
 
-.tag + .tag::before,
-.bet-meta > :not(.tag) + .tag::before {
+/* After the one before, not before the next: a line that wraps never starts with it. */
+.tag:has(+ .tag)::after,
+.bet-meta > :not(.tag):has(+ .tag)::after {
   content: '·';
   content: '·' / '';
   margin: 0 6px;
@@ -2545,7 +2564,7 @@ tbody tr:last-child td {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: 0 24px;
 }
 
@@ -3322,6 +3341,11 @@ tr.is-pending td:first-child {
 .settings-sync {
   font-size: var(--fs-sm);
   color: var(--amber);
+}
+
+/* Nothing said: it leaves no gap beside Done (it stays, as a live region). */
+.settings-sync:empty {
+  margin-right: -8px;
 }
 
 /* ---- monthly loss limit banner ---- */
@@ -4172,8 +4196,15 @@ tr.is-pending td:first-child {
   padding: 10px 10px 10px 12px;
 }
 
-.hcard-sel {
-  margin-top: 2px;
+/* A 44px target around the box, without moving anything. */
+.hcard-pick {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -10px -12px -14px;
+  cursor: pointer;
 }
 
 .hcard-toggle {
@@ -5689,6 +5720,8 @@ tr.is-pending td:first-child {
   height: 10px;
   border-radius: 2px;
   background: var(--swatch, var(--text));
+  /* The only thing that ties a card to its area: kept in a contrast theme. */
+  forced-color-adjust: none;
 }
 
 .legend-swatch.is-dashed {
@@ -7633,7 +7666,6 @@ tr.is-pending td:first-child {
     height: 20px;
   }
 
-  /* A card's own box is its whole target (no label around it). */
   input.hcard-sel,
   .hcards-all input {
     width: 22px;
@@ -7783,5 +7815,43 @@ tr.is-pending td:first-child {
 
   .bank-grid {
     grid-template-columns: 1fr;
+  }
+
+  /* Beside the day's number: at the bottom it sat on the amount, centred here. */
+  .cal-dot {
+    top: 4px;
+    right: 2px;
+    bottom: auto;
+  }
+
+  /* Both figures of the strip on one line, whatever their notes wrap to. */
+  .hero.key-stats > .key-card {
+    justify-content: flex-start;
+  }
+
+  .hero.key-stats > .key-card > .key-sub {
+    margin-top: auto;
+  }
+
+  /* The note goes under the amount here, so the amount starts where it does. */
+  .bank-modal .move-amt {
+    min-width: 0;
+    text-align: left;
+  }
+
+  /* The amount being checked is never cut: Refund goes under it when both don't fit. */
+  .exp-review-amount-row {
+    flex-wrap: wrap;
+  }
+
+  .exp-review-amount-row input {
+    min-width: 88px;
+  }
+
+  /* The cards' own spacing (.app) inside these two as well. */
+  .spend-grid,
+  .advanced,
+  .advanced-body {
+    gap: 12px;
   }
 }

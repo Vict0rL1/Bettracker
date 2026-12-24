@@ -92,5 +92,17 @@ export function parseOdds(text: string, format: OddsFormat): number | null {
   return n > 1 ? n : null
 }
 
+/**
+ * The exact price behind a stored one. The database keeps 3 decimals, so -110
+ * (1.90909…) is stored as 1.909 and $110 on it would win $99.99. In the
+ * user's own format it reads as the price they typed: worked out from that,
+ * whenever it is the one stored.
+ */
+export function exactOdds(stored: number | null, format: OddsFormat): number | null {
+  if (stored === null || format === 'decimal') return stored
+  const exact = parseOdds(formatOdds(stored, format), format)
+  return exact !== null && Math.round(exact * 1000) === Math.round(stored * 1000) ? exact : stored
+}
+
 /** The probability a decimal price implies, as a fraction of 1. */
 export const impliedProbability = (decimal: number): number => 1 / decimal

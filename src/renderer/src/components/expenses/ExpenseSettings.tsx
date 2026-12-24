@@ -8,7 +8,7 @@ import BudgetEditor, { type CommitRegistry } from './BudgetEditor'
 import CardsEditor from './CardsEditor'
 import CurrencyPicker from './CurrencyPicker'
 import type { ExpenseSettingsSection } from './ExpensesView'
-import { useDialog } from './useDialog'
+import { useDialog } from '../useDialog'
 
 export interface ExpenseSettingsProps {
   /** Scrolled into view, its first control focused, on open. */

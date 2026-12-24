@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { bet } from '../test-utils'
 import {
   averageImplied,
-  averageStake,
   betWinLoss,
   bonusProfit,
   breakdown,
@@ -223,16 +222,6 @@ describe('bonusProfit', () => {
 
   it('does not count a free bet that pushed, or an unstaked bet', () => {
     expect(bonusProfit([bet({ amount: 0, stake: 0 }), bet({ amount: 30 })])).toEqual({ profit: 0, count: 0 })
-  })
-})
-
-describe('averageStake', () => {
-  it('averages only the bets that recorded one', () => {
-    expect(averageStake([bet({ stake: 100 }), bet({ stake: 50 }), bet({})])).toBe(75)
-  })
-
-  it('is null when no stake was ever recorded', () => {
-    expect(averageStake([bet({}), bet({})])).toBeNull()
   })
 })
 

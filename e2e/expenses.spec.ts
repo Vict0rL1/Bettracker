@@ -667,8 +667,8 @@ test('before 008: only proof counts; expenses wait as Update needed, budgets and
   await logExpense(page, { amount: '4.50', category: 'coffee' })
   await expect(page.locator('.sync-badge')).toHaveText('Update needed · 1 queued')
   await expect(page.locator('.exp-row')).toHaveCount(1)
-  // Said once, for the three tables (expenses-sync.spec.ts: not again on a resume or a reconnect).
-  await expect(page.locator('.toast')).toContainText('Your database is behind the app')
+  // Said once, for the three tables (expenses-sync.spec.ts: not again on a resume or a reconnect), after the Undo's turn.
+  await expect(page.locator('.toast')).toContainText('Your database is behind the app', { timeout: 12_000 })
   await expect(page.locator('.toast')).toHaveCount(1)
   await openExpenseSettings(page)
   await expect(settings.locator('.expset-needs008')).toBeVisible()

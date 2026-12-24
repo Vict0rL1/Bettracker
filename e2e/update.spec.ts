@@ -82,6 +82,12 @@ const version = (page: Page): Promise<string | null> => page.evaluate(() => docu
 /** The app installed: open, with the service worker in charge of the page. */
 async function openInstalled(page: Page, url: string, opts: BootOptions = {}): Promise<void> {
   await install(page.context(), { entries: SEED, expenses: [], cards: [], budgets: [], moves: [], settings: {}, ...opts })
+  // The expenses' files are fetched a moment after the first paint (App's preload): here that moment never comes, as
+  // on a phone locked right after opening the app. Fetched, they are in memory and no deploy can take them away.
+  await page.addInitScript(() => {
+    const real = window.setTimeout
+    window.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => (ms === 400 ? 0 : real(fn, ms, ...rest))) as typeof window.setTimeout
+  })
   await page.goto(url)
   await expect(page.locator('.hero').first()).toBeVisible()
   await page.evaluate(async () => {

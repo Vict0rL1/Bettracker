@@ -7,7 +7,7 @@ const FOCUSABLE =
 const shown = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.isConnected && el.getClientRects().length > 0
 
 /**
- * Where focus goes when an expense dialog closes: back to what opened it when
+ * Where focus goes when a dialog closes: back to what opened it when
  * that is still on the page, else the + button, else the open view's panel.
  * Never <body>: the + button is unmounted while a dialog is open (it is back
  * by the time this runs), and the `t` key opens one from <body>, so "what
@@ -24,7 +24,7 @@ function restoreFocus(opener: HTMLElement | null): void {
 }
 
 /**
- * What the expense sheet and Expense settings share as dialogs: Escape closes
+ * What the dialogs share: Escape closes
  * (through `onClose`, which may ask first), Tab stays inside, and focus goes
  * back where it belongs on the way out (restoreFocus). A stage change can
  * unmount the focused control; the next Tab then starts again at the
@@ -47,13 +47,22 @@ export function useDialog(ref: RefObject<HTMLElement | null>, onClose: () => voi
       const dialog = ref.current
       if (e.key !== 'Tab' || !dialog) return
       const items = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0 || el === document.activeElement)
+      // An Undo offered meanwhile is reachable too: it sits outside the dialog, over it.
+      const offer = document.querySelector<HTMLElement>('.toast-action')
+      if (offer) items.push(offer)
       if (items.length === 0) return
       const first = items[0]
       const last = items[items.length - 1]
       const active = document.activeElement
-      if (!(active instanceof Node) || !dialog.contains(active) || active === dialog) {
+      if (!(active instanceof Node) || (!dialog.contains(active) && active !== offer) || active === dialog) {
         e.preventDefault()
         ;(e.shiftKey ? last : first).focus()
+      } else if (offer && !e.shiftKey && active === items[items.length - 2]) {
+        e.preventDefault()
+        offer.focus()
+      } else if (offer && e.shiftKey && active === offer) {
+        e.preventDefault()
+        items[items.length - 2]?.focus()
       } else if (!e.shiftKey && active === last) {
         e.preventDefault()
         first.focus()

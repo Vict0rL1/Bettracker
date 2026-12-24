@@ -209,18 +209,6 @@ export function bonusProfit(bets: readonly Bet[]): Bonus {
   return { profit: round2(profit), count }
 }
 
-/** Average stake across the bets that recorded one; null when there are none. */
-export function averageStake(bets: readonly Bet[]): number | null {
-  let sum = 0
-  let n = 0
-  for (const b of bets) {
-    if (b.stake === null) continue
-    sum += b.stake
-    n++
-  }
-  return n === 0 ? null : round2(sum / n)
-}
-
 export interface Implied {
   /** Mean implied probability, as a percentage. */
   avg: number
@@ -515,7 +503,6 @@ export interface Summary {
   bonus: Bonus
   implied: Implied | null
   clv: Clv | null
-  avgStake: number | null
   best: DaySummary | null
   worst: DaySummary | null
   series: BalancePoint[]
@@ -553,7 +540,6 @@ export function summarize(bets: readonly Bet[]): Summary {
     bonus: bonusProfit(bets),
     implied: averageImplied(bets),
     clv: averageClv(bets),
-    avgStake: averageStake(bets),
     best,
     worst,
     series,

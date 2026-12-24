@@ -9,6 +9,7 @@ import { useBox } from '../lib/useBox'
 import { parseMoneyBox, unitSizePatch } from '../lib/validate'
 import FieldError, { describedBy } from './FieldError'
 import { CloseIcon } from './icons'
+import { useDialog } from './useDialog'
 
 interface Props {
   settings: Settings
@@ -124,20 +125,14 @@ export default function SettingsDialog({ settings, dirty, blocked, saveState, of
     closeRef.current()
   }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        commitAll.current()
-        closeRef.current()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialog(dialogRef, close)
 
   // Opened for one box: the focus goes there (the browser brings it into view; it is near the end on a phone).
+  // Otherwise into the dialog itself, not a box: on a phone that would open the keyboard.
   useEffect(() => {
     if (focus === 'defaultStake') stakeRef.current?.focus()
+    else dialogRef.current?.focus({ preventScroll: true })
     // Only as it opens.
   }, [])
 
@@ -153,7 +148,7 @@ export default function SettingsDialog({ settings, dirty, blocked, saveState, of
         if (e.target === e.currentTarget) close()
       }}
     >
-      <div className="modal card settings-modal" role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div className="modal card settings-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={dialogRef}>
         <header className="modal-head">
           <h2 id={titleId}>{t('settings.title')}</h2>
           <button type="button" className="btn-icon" aria-label={t('common.close')} onClick={close}>

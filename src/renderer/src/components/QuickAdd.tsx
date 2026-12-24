@@ -32,6 +32,7 @@ import { toneOf, type TagSuggestions } from './DayModal'
 import FieldError, { describedBy } from './FieldError'
 import { CloseIcon } from './icons'
 import StakeNote from './StakeNote'
+import { useDialog } from './useDialog'
 
 interface Props {
   bets: Bet[]
@@ -47,7 +48,8 @@ interface Props {
   onDraft: (draft: QuickDraft | null) => void
   /** Carry what is typed over to the full form for its date. */
   onMore: (draft: QuickDraft & { date: string }) => void
-  onClose: () => void
+  /** `saved`: a bet was logged (what is left as a draft is another one). */
+  onClose: (saved?: boolean) => void
   /** Whose casino balances this device remembers (data/casinoBalance.ts); null: none. */
   userId: string | null
   /** The side to open on whatever was logged last (a link such as ?add=casino); unset: as usual. */
@@ -187,20 +189,14 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
   const noteId = useId()
   const errId = useId()
 
-  // Only as it opens: a new onClose from a re-render must not send the focus back to the stake.
-  const closeRef = useRef(onClose)
-  closeRef.current = onClose
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialog(dialogRef, onClose)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') closeRef.current()
-    }
-    window.addEventListener('keydown', onKey)
     // The stake is the one thing worth checking before a tap; on a casino play, what it won or lost, or by balance
     // the balance now (before, when nothing was remembered to start it from).
     const first = kind !== 'casino' ? stakeRef.current : mode === 'result' ? amountRef.current : beforeStr === '' ? beforeRef.current : nowRef.current
     first?.focus()
     first?.select()
-    return () => window.removeEventListener('keydown', onKey)
     // Only as it opens.
   }, [])
 
@@ -255,8 +251,14 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
     try {
       await onAdd(input)
       after?.()
-      onDraft(null)
-      onClose()
+      // What was typed on the other side is another bet: it stays a draft.
+      const b = blankRef.current
+      const left: QuickDraft =
+        kind === 'casino'
+          ? { ...current, date: b.date, casino: b.casino, balance: b.balance }
+          : { ...current, date: b.date, stake: b.stake, odds: b.odds, sport: b.sport, book: b.book, betType: b.betType, profit: b.profit }
+      onDraft(sameDraft(left, b) ? null : left)
+      onClose(true)
     } catch (err) {
       setRefusal(refusalText(err, t))
     } finally {
@@ -417,7 +419,7 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className={`modal card quick-modal is-${kind}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div className={`modal card quick-modal is-${kind}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={dialogRef}>
         <header className="modal-head">
           <div>
             <h2 id={titleId}>{t('quick.title')}</h2>
@@ -431,7 +433,7 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
                     : t('quick.forDate', { date: humanDate(date) })}
             </span>
           </div>
-          <button type="button" className="btn-icon" aria-label={t('common.close')} onClick={onClose}>
+          <button type="button" className="btn-icon" aria-label={t('common.close')} onClick={() => onClose()}>
             <CloseIcon />
           </button>
         </header>

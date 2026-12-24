@@ -215,7 +215,17 @@ export default function ExpenseList({ listRef, ym, expenses, cards, cardsLoaded,
                   {day.items.map((e) => {
                     const merchant = merchantLabel(e.merchant, t)
                     // The button's label is its name: the repeat mark's words go in it.
-                    const label = t('explist.edit', { merchant, date: humanDate(e.date) }) + (showsRepeat(e, repeating) ? `, ${t('explist.repeats')}` : '')
+                    // Everything the row shows goes in it: the name replaces what is inside.
+                    const label = [
+                      t('explist.edit', { merchant, date: humanDate(e.date) }),
+                      money.plain(e.amount) + (e.amount < 0 ? ` (${t('explist.refund')})` : ''),
+                      paidInAnother(e, currency) ? t('explist.paid', { amount: codeAmount(e.originalAmount, e.originalCurrency) }) : '',
+                      t(categoryKey(toCategory(e.category))),
+                      cardName(e),
+                      showsRepeat(e, repeating) ? t('explist.repeats') : ''
+                    ]
+                      .filter(Boolean)
+                      .join(', ')
                     return (
                       <li key={e.id} className="exp-item" data-id={e.id}>
                         <button type="button" className="exp-item-open" aria-label={label} onClick={() => onEdit(e)}>

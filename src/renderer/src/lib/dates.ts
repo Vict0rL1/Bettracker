@@ -91,5 +91,7 @@ export const humanDate = (dateStr: string): string =>
 export const shortDate = (dateStr: string): string =>
   parseParts(dateStr).toLocaleDateString(locale(), { month: 'short', day: 'numeric' })
 
-export const monthYearShort = (dateStr: string): string =>
-  cap(parseParts(dateStr).toLocaleDateString(locale(), { month: 'short', year: 'numeric' }))
+/** "Jul 2026", inside a sentence ("desde jul 2026"); monthYearShort where it stands alone. */
+export const monthYearInline = (dateStr: string): string => parseParts(dateStr).toLocaleDateString(locale(), { month: 'short', year: 'numeric' })
+
+export const monthYearShort = (dateStr: string): string => cap(monthYearInline(dateStr))

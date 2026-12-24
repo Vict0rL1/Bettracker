@@ -3,6 +3,7 @@ import {
   isBetStatus,
   isCurrencyCode,
   statusForAmount,
+  type Bet,
   type BetInput,
   type BetStatus,
   type BudgetScope,
@@ -13,11 +14,13 @@ import {
   type ExpenseInput,
   type ExpenseSource,
   type MoveInput,
+  type OddsFormat,
   type Settings,
   type SettingsPatch
 } from '../../../shared/types'
 import { isExpenseCategory, toCategory } from './categories'
 import { MAX_RATE, roundRate } from './fx'
+import { exactOdds } from './odds'
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -235,6 +238,9 @@ export function suggestedAmount(status: BetStatus, stake: number | null, odds: n
       return null
   }
 }
+
+/** The result settling a saved bet implies, at the exact price its odds stand for in the user's format. */
+export const settledAmount = (status: BetStatus, bet: Pick<Bet, 'stake' | 'odds'>, format: OddsFormat): number | null => suggestedAmount(status, bet.stake, exactOdds(bet.odds, format))
 
 /**
  * Round a signed amount to cents the way the database does: by its size, then

@@ -1,5 +1,5 @@
-import type { Bet, BetInput, BetStatus } from '../../../shared/types'
-import { suggestedAmount } from './validate'
+import type { Bet, BetInput, BetStatus, OddsFormat } from '../../../shared/types'
+import { settledAmount } from './validate'
 
 /** A bet's editable fields, as the form and the outbox take them. */
 export const toInput = (b: Bet): BetInput => ({
@@ -60,13 +60,13 @@ export interface SettlePlan extends Plan {
 }
 
 /** Settle the pending bets among the given ones with the result their stake and odds imply. */
-export function settlePlan(bets: readonly Bet[], status: Exclude<BetStatus, 'pending'>): SettlePlan {
+export function settlePlan(bets: readonly Bet[], status: Exclude<BetStatus, 'pending'>, format: OddsFormat): SettlePlan {
   const next: Change[] = []
   const prev: Change[] = []
   let skipped = 0
   for (const b of bets) {
     if (b.status !== 'pending') continue
-    const amount = suggestedAmount(status, b.stake, b.odds)
+    const amount = settledAmount(status, b, format)
     if ((status === 'won' && (amount === null || amount === 0)) || (status === 'lost' && amount === null)) {
       skipped++
       continue

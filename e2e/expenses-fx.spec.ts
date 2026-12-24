@@ -278,7 +278,8 @@ test('before 009: an expense waits as Update needed, said once, and the view nam
   await sheet.locator('.exp-save').click()
   await expect(sheet).toHaveCount(0)
   await expect(page.locator('.sync-badge')).toHaveText('Update needed · 1 queued')
-  await expect(page.locator('.toast')).toContainText('Your database is behind the app')
+  // Said once the Undo of what was just added has had its turn.
+  await expect(page.locator('.toast')).toContainText('Your database is behind the app', { timeout: 12_000 })
   await expect(page.locator('.exp-row')).toHaveCount(2)
   expect(await server(page)).toHaveLength(1)
   // The view says which file to run; it is 009's notice, not 008's.

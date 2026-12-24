@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DEFAULT_SETTINGS,
   type BankrollMove,
@@ -110,15 +110,20 @@ import { useToday } from './lib/today'
 import { restoredExpenses, undoExpenses, type ExpensesHere, type ExpensesPlan } from './lib/restoreExpenses'
 import { budgetId, occurrenceId } from './lib/stableId'
 import { loadView, saveView, type AppView } from './lib/view'
+import { lazyPart } from './lib/lazyPart'
 import { intentView, keepIntent, settleIntent, startIntent, type AddIntent } from './lib/intent'
 import { isCasinoBet, type QuickKind } from './lib/casino'
 import type { RepeatBox } from './components/expenses/ExpenseSheet'
 
 // The expenses' screens, Recharts with them, load only when the Expenses view
-// (or one of its sheets) opens: the bets' first paint never waits for them.
-const ExpensesView = lazy(() => import('./components/expenses/ExpensesView'))
-const ExpenseSheet = lazy(() => import('./components/expenses/ExpenseSheet'))
-const ExpenseSettings = lazy(() => import('./components/expenses/ExpenseSettings'))
+// (or one of its sheets) opens, or a moment after the first paint, which never
+// waits for them: by the first tap they are here (see lazyPart).
+const expensesView = lazyPart(() => import('./components/expenses/ExpensesView'))
+const expenseSheetPart = lazyPart(() => import('./components/expenses/ExpenseSheet'))
+const expenseSettingsPart = lazyPart(() => import('./components/expenses/ExpenseSettings'))
+const ExpensesView = expensesView.Part
+const ExpenseSheet = expenseSheetPart.Part
+const ExpenseSettings = expenseSettingsPart.Part
 
 /** The expense sheet: adding (by hand or with its Scan receipt; a draft handed back from Expense settings), or editing one. */
 /** What an "Add card" handover brings back to the sheet: what was typed, the card added, the repeat box. */
@@ -219,14 +224,29 @@ export default function App() {
     toastSeq.current += 1
     setToastShown(msg && { msg, seq: toastSeq.current })
   }, [])
+  // A message nobody asked for just now (a sync that failed, a draft kept) never takes the place of an offer still
+  // open: the Undo of a delete is the only way back. It waits for the offer to end.
+  const toastRef = useRef<ToastMsg | null>(null)
+  toastRef.current = toast?.msg ?? null
+  const waitingToast = useRef<ToastMsg | null>(null)
+  const sayAfter = useCallback(
+    (msg: ToastMsg): void => {
+      if (toastRef.current?.action) waitingToast.current = msg
+      else setToast(msg)
+    },
+    [setToast]
+  )
   // Stable, so a render of App doesn't restart the toast's timer (Toast.tsx):
   // it unmounts on time, just after its fade (index.css) ends.
-  const clearToast = useCallback((): void => setToast(null), [setToast])
+  const clearToast = useCallback((): void => {
+    setToast(waitingToast.current)
+    waitingToast.current = null
+  }, [setToast])
 
   // An error in the user's words where the app knows it: storage that
   // refused a change, a key Supabase refuses, a server failure that passes.
-  const showError = useCallback(
-    (err: unknown) => {
+  const errorToast = useCallback(
+    (err: unknown): ToastMsg => {
       const message = err instanceof Error ? err.message : ''
       let text = message || t('common.error')
       if (err instanceof StorageWriteError) text = t('toast.notSaved')
@@ -236,13 +256,16 @@ export default function App() {
         if (key) text = t(key)
         else if (failure === 'retry') text = t('toast.serverRetry', { reason: message })
       }
-      setToast({ kind: 'error', text })
+      return { kind: 'error', text }
     },
     [t]
   )
+  const showError = useCallback((err: unknown): void => setToast(errorToast(err)), [setToast, errorToast])
+  /** The same, from a sync in the background. */
+  const syncError = useCallback((err: unknown): void => sayAfter(errorToast(err)), [sayAfter, errorToast])
   /** A dialog's file didn't load (see LoadBoundary): it closes, and a reload is offered. */
   const partFailed = (): void => setToast({ kind: 'error', text: t('load.failed'), action: { label: t('load.reload'), onClick: () => window.location.reload() } })
-  const showNotice = useCallback((code: 'conflict') => setToast({ kind: 'ok', text: t(`toast.${code}`) }), [t])
+  const showNotice = useCallback((code: 'conflict') => sayAfter({ kind: 'ok', text: t(`toast.${code}`) }), [sayAfter, t])
 
   // What the server made of an import's or a restore's changes, into its
   // history entry (see data/imports.ts), told by the hook that sent them.
@@ -271,7 +294,7 @@ export default function App() {
     setBatches(await recordBatchEvent(uid, event))
   }, [])
 
-  const sync = useBetSync(activeUserId, Boolean(session), showError, showNotice, onBatch)
+  const sync = useBetSync(activeUserId, Boolean(session), syncError, showNotice, onBatch)
   const { bets, status, queuedCount, isOffline } = sync
   const {
     settings,
@@ -286,13 +309,13 @@ export default function App() {
     queueFresh: settingsQueueFresh,
     update: updateSettings,
     saveAgain: saveSettingsAgain
-  } = useSettings(activeUserId, Boolean(session), showError, showNotice, onSettingsOutcome)
-  const moves = useMoves(activeUserId, Boolean(session), showError, showNotice, onBatch)
+  } = useSettings(activeUserId, Boolean(session), syncError, showNotice, onSettingsOutcome)
+  const moves = useMoves(activeUserId, Boolean(session), syncError, showNotice, onBatch)
   // Everyday expenses, their cards and monthly budgets (migration 008), each
   // synced like the moves. One "database is behind" notice for the three
   // tables, which arrive together with 008.
   const rowNotice = useMemo(() => sharedMigrationNotice(), [activeUserId])
-  const rowOpts = { userId: activeUserId, canSync: Boolean(session), onError: showError, onNotice: showNotice, notice: rowNotice }
+  const rowOpts = { userId: activeUserId, canSync: Boolean(session), onError: syncError, onNotice: showNotice, notice: rowNotice }
   const expenses = useRowSync({ table: expensesTable, ...rowOpts })
   const cards = useRowSync({ table: cardsTable, ...rowOpts })
   const budgets = useRowSync({ table: budgetsTable, ...rowOpts })
@@ -355,6 +378,11 @@ export default function App() {
       document.documentElement.dataset.ready = '1'
     }
   }, [loading, activeUserId, bets])
+  useEffect(() => {
+    if (!activeUserId) return
+    const timer = setTimeout(() => [expensesView, expenseSheetPart, expenseSettingsPart].forEach((part) => part.preload()), 400)
+    return () => clearTimeout(timer)
+  }, [activeUserId])
 
   // P/L, ROI, the chart and the advanced numbers (breakdown included) follow
   // the chosen date range; the bankroll, the pending bets, the calendar, the
@@ -421,7 +449,7 @@ export default function App() {
   const [lossDismissed, setLossDismissed] = useState<string | null>(loadLossDismissed)
   const thisMonth = currentMonth()
   const loss = useMemo(() => lossState(total(forMonth(bets ?? [], thisMonth)), settings.lossLimit), [bets, settings.lossLimit, thisMonth])
-  const lossKey = dismissKey(thisMonth, loss.level)
+  const lossKey = dismissKey(thisMonth, loss.level, settings.lossLimit)
   const dismissLoss = useCallback(() => {
     saveLossDismissed(lossKey)
     setLossDismissed(lossKey)
@@ -429,6 +457,8 @@ export default function App() {
 
   // The + button and `T`: scanning a receipt starts from there too, with the sheet's own Scan receipt.
   const openExpense = useCallback(() => setExpenseSheet({ kind: 'add' }), [])
+  /** The app itself is on screen, not a sign-in (see the returns at the end). */
+  const dashboard = !loading && activeUserId !== null && !(session && recovering) && !(reauth && !session)
   // Every dialog, bets' and expenses': the keys and the + button stand aside while one is open (dialogs never stack).
   const anyDialogOpen = day !== null || quickOpen || settingsOpen || pendingOpen || bankrollOpen || dataOpen || expenseSheet !== null || expenseSettings !== null
 
@@ -459,9 +489,12 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (anyDialogOpen) return
+      // Only over the dashboard: not behind a dialog, nor on the sign-in screens.
+      if (anyDialogOpen || !dashboard || e.altKey || e.ctrlKey || e.metaKey) return
       const target = e.target as HTMLElement | null
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
+      // The open menu and a chart use the arrows themselves.
+      if (target?.closest?.('[role="menu"], .recharts-wrapper')) return
       // The month is shared by both views.
       if (e.key === 'ArrowLeft') setYm((m) => addMonths(m, -1))
       if (e.key === 'ArrowRight') setYm((m) => addMonths(m, 1))
@@ -475,7 +508,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [anyDialogOpen, view, openQuick, openExpense])
+  }, [anyDialogOpen, dashboard, view, openQuick, openExpense])
 
   // With the session ended the queue waits for a sign-in, not the connection.
   const savedNote = useCallback(
@@ -592,23 +625,23 @@ export default function App() {
     async (ids: string[], status: Exclude<BetStatus, 'pending'>) => {
       try {
         const wanted = new Set(ids)
-        const plan = settlePlan((bets ?? []).filter((b) => wanted.has(b.id)), status)
+        const plan = settlePlan((bets ?? []).filter((b) => wanted.has(b.id)), status, settings.oddsFormat)
         const skipped = plan.skipped > 0 ? t('toast.settleSkipped', { n: plan.skipped }) : ''
         if (plan.next.length === 0) {
-          setToast({ kind: 'ok', text: t('toast.settleNone') + skipped })
+          setToast({ kind: 'ok', text: skipped || t('toast.settleNone') })
           return
         }
         const saved = await sync.updateBets(plan.next)
         done(
           saved,
-          savedNote(t('toast.settledN', { bets: tn('bet', plan.next.length), status: t(`statusWord.${status}`) }) + skipped),
+          savedNote(t('toast.settledN', { bets: tn('bet', plan.next.length), status: t(`statusWord.${status}`) }) + (skipped && ` · ${skipped}`)),
           () => sync.updateBets(plan.prev)
         )
       } catch (err) {
         showError(err)
       }
     },
-    [bets, sync, savedNote, showError, done, t, tn]
+    [bets, settings.oddsFormat, sync, savedNote, showError, done, t, tn]
   )
 
   // Settling from the history table: when the result follows from stake and
@@ -636,7 +669,7 @@ export default function App() {
           book: bet.book,
           betType: bet.betType
         })
-        done(saved, savedNote(t('toast.settled', { status: t(`statusWord.${next}`) }), bet.date))
+        done(saved, savedNote(t('toast.settled', { status: t(`statusWord.${next}`) }), bet.date), () => sync.updateBet(bet.id, toInput(bet)))
       } catch (err) {
         showError(err)
       }
@@ -684,8 +717,18 @@ export default function App() {
 
   // ---- Expenses (each queued like a move; the sheets say why one is refused) ----
 
+  // As saved, not as shown (see shownExpenses): what an edit that leaves the amount alone, or an Undo, writes back.
+  const savedExpense = useCallback((e: Expense): Expense => expenses.rows.find((x) => x.id === e.id) ?? e, [expenses.rows])
+
+  /** The template's own flag: a series stopped, or started again. */
+  const setTemplateRepeats = useCallback(
+    (template: Expense, repeats: boolean): Promise<boolean> => expenses.update(template.id, { ...EXPENSES_SPEC.toInput(savedExpense(template)), repeats, repeatOf: null }),
+    [expenses, savedExpense]
+  )
+
+  // `series`: this month's occurrence, saved with its series stopped (or started again): one change, one Undo.
   const handleAddExpense = useCallback(
-    async (input: ExpenseInput): Promise<void> => {
+    async (input: ExpenseInput, series?: { template: Expense; repeats: boolean }): Promise<void> => {
       // Another device added this month's while the sheet was open: said there, never a second one.
       if (input.repeatOf && expenses.rows.some((e) => e.repeatOf === input.repeatOf && e.date.slice(0, 7) === input.date.slice(0, 7))) {
         throw new Error(t('exp.repeatThere', { name: input.merchant || t('exp.thisExpense') }))
@@ -694,9 +737,12 @@ export default function App() {
       const { saved, id } = await expenses.add(input, stable ? { id: stable, after: stampSeen.current.get(stable) } : undefined)
       // The card and category for next time, and the currency when it was paid in another one.
       if (activeUserId) saveExpenseLast(activeUserId, { cardId: input.cardId ?? null, category: toCategory(input.category), ...(input.originalCurrency ? { currency: input.originalCurrency } : {}) })
-      done(saved, savedNote(t(input.amount < 0 ? 'toast.refundAdded' : 'toast.expenseAdded'), input.date), () => expenses.remove(id))
+      if (series) await setTemplateRepeats(series.template, series.repeats)
+      done(saved, savedNote(t(input.amount < 0 ? 'toast.refundAdded' : 'toast.expenseAdded'), input.date), () =>
+        Promise.all([expenses.remove(id), series ? setTemplateRepeats(series.template, !series.repeats) : true]).then((r) => r.every(Boolean))
+      )
     },
-    [expenses, activeUserId, done, savedNote, t]
+    [expenses, activeUserId, setTemplateRepeats, done, savedNote, t]
   )
 
   const handleAddExpenses = useCallback(
@@ -710,9 +756,6 @@ export default function App() {
     },
     [expenses, activeUserId, done, savedNote, t, tn]
   )
-
-  // As saved, not as shown (see shownExpenses): what an edit that leaves the amount alone, or an Undo, writes back.
-  const savedExpense = useCallback((e: Expense): Expense => expenses.rows.find((x) => x.id === e.id) ?? e, [expenses.rows])
 
   const handleUpdateExpense = useCallback(
     async (id: string, edited: ExpenseInput): Promise<void> => {
@@ -746,12 +789,6 @@ export default function App() {
   const repeatsDue = useMemo(
     () => (has010 && expenses.loaded && cards.loaded ? dueRepeats(shownExpenses, today).filter((d) => !laterIds.includes(d.template.id)) : []),
     [has010, expenses.loaded, cards.loaded, shownExpenses, laterIds, today]
-  )
-
-  /** The template's own flag: a series stopped, or started again. */
-  const setTemplateRepeats = useCallback(
-    (template: Expense, repeats: boolean): Promise<boolean> => expenses.update(template.id, { ...EXPENSES_SPEC.toInput(savedExpense(template)), repeats, repeatOf: null }),
-    [expenses, savedExpense]
   )
 
   const handleStopRepeat = useCallback(
@@ -852,10 +889,26 @@ export default function App() {
     if (editGone) setExpenseSheet(null)
   }, [editGone])
   // Another account here: nothing of the last one's handover or stamps carries over.
+  const lastUserId = useRef(activeUserId)
   useEffect(() => {
     resumeRef.current = null
     stampSeen.current = new Map()
-  }, [activeUserId])
+    const before = lastUserId.current
+    lastUserId.current = activeUserId
+    if (before === null || before === activeUserId) return
+    // Nor what was open or offered: an Undo of a bet of theirs, a sheet holding what they typed.
+    setToast(null)
+    waitingToast.current = null
+    setDay(null)
+    setQuickOpen(false)
+    setQuickStart(null)
+    setSettingsOpen(false)
+    setPendingOpen(false)
+    setBankrollOpen(false)
+    setDataOpen(false)
+    setExpenseSheet(null)
+    setExpenseSettings(null)
+  }, [activeUserId, setToast])
 
   /** A monthly budget set (a number) or cleared (null). Only once the budgets have loaded and 008 is proven. */
   const handleSetBudget = useCallback(
@@ -1712,7 +1765,7 @@ export default function App() {
             onDelete={handleDelete}
             onClose={(kept) => {
               setDay(null)
-              if (kept) setToast({ kind: 'ok', text: t('draft.kept') })
+              if (kept) sayAfter({ kind: 'ok', text: t('draft.kept') })
             }}
           />
         )}
@@ -1730,32 +1783,34 @@ export default function App() {
               if (activeUserId) saveQuickDraft(activeUserId, draft)
             }}
             onMore={(draft) => {
-              // The full form for the day chosen, with what was typed.
-              const today = draft.date
+              // The full form for the day chosen, with what was typed: over what that form had kept already, if it
+              // did, and with nothing typed here that comes back as it was.
+              const day = draft.date
+              const kept = activeUserId ? loadDayDraft(activeUserId, day, null) : null
               if (activeUserId) {
-                saveDayDraft(activeUserId, dayDraftId(today, null), {
-                  savedAt: new Date().toISOString(),
-                  date: today,
-                  editingId: null,
-                  status: 'won',
-                  amount: draft.profit,
-                  stake: draft.stake,
-                  odds: draft.odds,
-                  closing: '',
-                  note: '',
-                  sport: draft.sport,
-                  book: draft.book,
-                  betType: draft.betType
-                })
+                if (kept === null || quickDraft.current !== null) {
+                  saveDayDraft(activeUserId, dayDraftId(day, null), {
+                    ...(kept ?? { status: 'won', amount: '', closing: '', note: '' }),
+                    ...(draft.profit !== '' ? { amount: draft.profit } : {}),
+                    savedAt: new Date().toISOString(),
+                    date: day,
+                    editingId: null,
+                    stake: draft.stake,
+                    odds: draft.odds,
+                    sport: draft.sport,
+                    book: draft.book,
+                    betType: draft.betType
+                  })
+                }
                 saveQuickDraft(activeUserId, null)
               }
               quickDraft.current = null
               setQuickOpen(false)
-              openDay(today)
+              openDay(day)
             }}
-            onClose={() => {
+            onClose={(saved) => {
               setQuickOpen(false)
-              if (quickDraft.current) setToast({ kind: 'ok', text: t('draft.kept') })
+              if (!saved && quickDraft.current) sayAfter({ kind: 'ok', text: t('draft.kept') })
             }}
             userId={activeUserId}
             startKind={quickAs}
