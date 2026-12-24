@@ -248,7 +248,15 @@ export default function HeroStats({ bets, lifetime, rangeName, ym, onPrev, onNex
           <span className="stat-label">{t('hero.monthPL', { month: monthInline(ym) })}</span>
           <div className="month-nav">
             {!onCurrentMonth && (
-              <button type="button" className="chip" onClick={onResetMonth}>
+              <button
+                type="button"
+                className="chip"
+                onClick={(e) => {
+                  // It goes once pressed: the focus stays beside it, on the arrows.
+                  e.currentTarget.parentElement?.querySelector<HTMLElement>('.nav-btn')?.focus()
+                  onResetMonth()
+                }}
+              >
                 {t('common.today')}
               </button>
             )}

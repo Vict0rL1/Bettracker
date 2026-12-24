@@ -175,6 +175,10 @@ export default function ExpenseList({ listRef, ym, expenses, cards, cardsLoaded,
           </select>
         </div>
 
+        {/* Always here, so what a search or a filter leaves is said as it changes. */}
+        <span className="visually-hidden" aria-live="polite">
+          {hasFilters ? (summary.count > 0 ? tn('expense', summary.count) : t('explist.noMatch')) : ''}
+        </span>
         {hasFilters && (
           <div className="exp-active">
             {cardLabel !== null && (

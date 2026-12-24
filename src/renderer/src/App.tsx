@@ -1782,24 +1782,26 @@ export default function App() {
               quickDraft.current = draft
               if (activeUserId) saveQuickDraft(activeUserId, draft)
             }}
-            onMore={(draft) => {
-              // The full form for the day chosen, with what was typed: over what that form had kept already, if it
-              // did, and with nothing typed here that comes back as it was.
+            onMore={(draft, typed) => {
+              // The full form for the day chosen, with what was typed. Over one left half filled there, only the boxes
+              // changed here: what the quick add opened with never takes the place of what was typed.
               const day = draft.date
-              const kept = activeUserId ? loadDayDraft(activeUserId, day, null) : null
               if (activeUserId) {
-                if (kept === null || quickDraft.current !== null) {
+                const kept = loadDayDraft(activeUserId, day, null)
+                const { profit, ...boxes } = kept ? typed : draft
+                if (!kept || Object.keys(typed).length > 0) {
+                  const { stake, odds, sport, book, betType } = { ...(kept ?? draft), ...boxes }
                   saveDayDraft(activeUserId, dayDraftId(day, null), {
-                    ...(kept ?? { status: 'won', amount: '', closing: '', note: '' }),
-                    ...(draft.profit !== '' ? { amount: draft.profit } : {}),
+                    ...(kept ?? { status: 'won', closing: '', note: '' }),
                     savedAt: new Date().toISOString(),
                     date: day,
                     editingId: null,
-                    stake: draft.stake,
-                    odds: draft.odds,
-                    sport: draft.sport,
-                    book: draft.book,
-                    betType: draft.betType
+                    amount: profit ?? kept?.amount ?? '',
+                    stake,
+                    odds,
+                    sport,
+                    book,
+                    betType
                   })
                 }
                 saveQuickDraft(activeUserId, null)

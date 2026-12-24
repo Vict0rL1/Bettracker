@@ -583,7 +583,8 @@ saying how many are selected and how many of those the filters hide, to
 pending ones as won / lost / push / void (a win whose profit can't be worked
 out, with no odds or a free bet, and a loss without a stake are skipped) or
 **delete** them (click twice: the button says how many). Every delete
-— single or bulk — and every bulk edit shows an **Undo** in its toast. Undo
+— single or bulk —, every bulk edit and every bet settled in one tap shows an
+**Undo** in its toast, and no other message takes its place while it is there. Undo
 writes the previous values back through the same outbox, so it works offline
 and syncs like any other change; a restored bet keeps its id but gets a new
 "logged at" time.

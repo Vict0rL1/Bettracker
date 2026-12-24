@@ -47,7 +47,8 @@ interface Props {
   /** What is typed, kept as it changes (null: nothing worth keeping). */
   onDraft: (draft: QuickDraft | null) => void
   /** Carry what is typed over to the full form for its date. */
-  onMore: (draft: QuickDraft & { date: string }) => void
+  /** `typed`: only the boxes changed here, to lay over a day form left half filled. */
+  onMore: (draft: QuickDraft & { date: string }, typed: Partial<QuickDraft>) => void
   /** `saved`: a bet was logged (what is left as a draft is another one). */
   onClose: (saved?: boolean) => void
   /** Whose casino balances this device remembers (data/casinoBalance.ts); null: none. */
@@ -380,8 +381,14 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
   /** The full form for the day: a casino play goes as the bet it would be (sport Casino, the game as its type). */
   const more = (): void => {
     const day = isValidDate(date) ? date : today
-    if (kind === 'sports') onMore({ ...current, date: day })
-    else onMore({ date: day, stake: wageredStr, odds: '', sport: CASINO_SPORT, book: site, betType: canonicalGame(game), profit: amountStr })
+    if (kind === 'sports') {
+      const b = blankRef.current
+      const boxes = ['stake', 'odds', 'sport', 'book', 'betType', 'profit'] as const
+      onMore({ ...current, date: day }, Object.fromEntries(boxes.filter((k) => current[k] !== b[k]).map((k) => [k, current[k]])))
+      return
+    }
+    const play = { stake: wageredStr, odds: '', sport: CASINO_SPORT, book: site, betType: canonicalGame(game), profit: amountStr }
+    onMore({ date: day, ...play }, amountStr !== '' || wageredStr !== '' ? play : {})
   }
 
   const games = useMemo(() => casinoValues(bets, 'betType'), [bets])

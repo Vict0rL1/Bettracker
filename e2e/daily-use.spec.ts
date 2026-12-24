@@ -124,6 +124,14 @@ test.describe('what was typed', () => {
     await page.locator('.quick-more').click()
     await expect(day(page).locator('.bet-form').getByLabel('Note')).toHaveValue('kept note')
     await expect(day(page).locator('.bet-form').getByLabel(/^Stake/).first()).toHaveValue('75')
+    await page.keyboard.press('Escape')
+    // Something typed in the quick add goes over it, box by box: its default stake doesn't.
+    await addBet(page)
+    await page.locator('.quick-modal .quick-row input[type=text]').fill('+150')
+    await page.locator('.quick-more').click()
+    await expect(day(page).locator('.bet-form').getByLabel(/^Odds/).first()).toHaveValue('+150')
+    await expect(day(page).locator('.bet-form').getByLabel(/^Stake/).first()).toHaveValue('75')
+    await expect(day(page).locator('.bet-form').getByLabel('Note')).toHaveValue('kept note')
   })
 
   test('a casino play saved leaves the sports bet half typed on the other side', async ({ page }) => {
