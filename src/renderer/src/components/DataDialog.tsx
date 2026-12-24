@@ -5,7 +5,7 @@ import { needsRepeats, type ExpensesHere } from '../lib/restoreExpenses'
 import { expensesHeld, readBackup, planRestore, type Backup, type BadEntry, type RestorePlan } from '../lib/backup'
 import { batchStatus, type BatchLive, type BatchStatus, type PartStatus, type RecoveryAction, type SettingsStatus } from '../lib/batchStatus'
 import { refusalText } from '../lib/betForm'
-import { parseBetsCsv, type ImportResult, type Rejection } from '../lib/csv'
+import { decodeText, parseBetsCsv, type ImportResult, type Rejection } from '../lib/csv'
 import { humanDate } from '../lib/dates'
 import { useLang } from '../lib/i18n'
 import { fingerprint, planImport, type ImportPlan, type PlannedRow } from '../lib/importPlan'
@@ -52,11 +52,16 @@ interface Props {
   account: { id: string; email: string | null }
   oddsFormat: OddsFormat
   /**
-   * The deposits and withdrawals and the settings have loaded, and so have
+   * The bets, the deposits and withdrawals and the settings have loaded, and so have
    * the expenses, cards and budgets: a backup has them all.
    */
   backupReady: boolean
-  /** The deposits and withdrawals and the settings have loaded: a restore can tell what is here already. */
+  /**
+   * The bets have loaded, not only what this device queued: an import can tell
+   * its duplicates, and an export has them all.
+   */
+  betsReady: boolean
+  /** So have the deposits and withdrawals and the settings: a restore can tell what is here already. */
   restoreReady: boolean
   /**
    * The expenses' tables (migration 008) are known to work on this device, so
@@ -214,6 +219,7 @@ export default function DataDialog(props: Props) {
     account,
     oddsFormat,
     backupReady,
+    betsReady,
     restoreReady,
     currencyWritable,
     expensesHere,
@@ -306,7 +312,7 @@ export default function DataDialog(props: Props) {
   }, [bets, moves, settingsText, account.id, currencyWritable, expensesHere])
 
   const pickCsv = async (file: File): Promise<void> => {
-    const text = await file.text()
+    const text = decodeText(await file.arrayBuffer())
     const parsed = parseBetsCsv(text, oddsFormat)
     go({
       kind: 'import',
@@ -679,14 +685,19 @@ export default function DataDialog(props: Props) {
           <h3>{t('data.betsTitle')}</h3>
           <p className="hint">{t('data.betsHint')}</p>
           <div className="data-actions">
-            <button type="button" className="btn btn-ghost data-import" onClick={() => csvRef.current?.click()}>
+            <button type="button" className="btn btn-ghost data-import" disabled={!betsReady} aria-describedby={betsReady ? undefined : `${titleId}-wait-bets`} onClick={() => csvRef.current?.click()}>
               <UploadIcon /> {t('data.importCsv')}
             </button>
-            <button type="button" className="btn btn-ghost data-export" disabled={bets.length === 0} aria-describedby={bets.length === 0 ? `${titleId}-empty` : undefined} onClick={onExportCsv}>
+            <button type="button" className="btn btn-ghost data-export" disabled={!betsReady || bets.length === 0} aria-describedby={!betsReady ? `${titleId}-wait-bets` : bets.length === 0 ? `${titleId}-empty` : undefined} onClick={onExportCsv}>
               <DownloadIcon /> {t('data.exportCsv')}
             </button>
           </div>
-          {bets.length === 0 && (
+          {!betsReady && (
+            <p className="hint" id={`${titleId}-wait-bets`}>
+              {t('data.waitLoadBets')}
+            </p>
+          )}
+          {betsReady && bets.length === 0 && (
             <p className="hint" id={`${titleId}-empty`}>
               {t('header.exportEmpty')}
             </p>

@@ -97,15 +97,16 @@ import { openBets } from './lib/pending'
 import { filterRange, loadRange, rangeBounds, saveRange, type DateRange } from './lib/range'
 import { forMonth, groupByDay, summarize, tagValues, total, type DaySummary } from './lib/stats'
 import { useTheme } from './lib/theme'
-import { addMonths, currentMonth, humanDate, todayStr, type MonthKey } from './lib/dates'
+import { addMonths, currentMonth, humanDate, monthPrefix, todayStr, type MonthKey } from './lib/dates'
 import { effectiveUnit } from './lib/validate'
 import { PlusIcon } from './components/icons'
 import { categoryKey, toCategory } from './lib/categories'
 import { currencyFormat } from './lib/currency'
 import { downloadExpensesCsv } from './lib/expenseCsv'
-import { cardDeleteMode, type ExpenseDraft } from './lib/expenseForm'
+import { cardDeleteMode, inMain, keepOriginal, type ExpenseDraft } from './lib/expenseForm'
 import type { PreparedImage } from './lib/scanImageDom'
 import { cardBudget, monthSpend } from './lib/spend'
+import { useToday } from './lib/today'
 import { restoredExpenses, undoExpenses, type ExpensesHere, type ExpensesPlan } from './lib/restoreExpenses'
 import { budgetId, occurrenceId } from './lib/stableId'
 import { loadView, saveView, type AppView } from './lib/view'
@@ -163,7 +164,14 @@ export default function App() {
   const activeUserId = userId ?? offlineUser?.id ?? null
   const activeEmail = email ?? offlineUser?.email ?? null
 
+  const today = useToday()
   const [ym, setYm] = useState<MonthKey>(currentMonth)
+  // The month turned with the app open: whoever was looking at the current month still is.
+  const [monthOf, setMonthOf] = useState(today.slice(0, 7))
+  if (monthOf !== today.slice(0, 7)) {
+    setMonthOf(today.slice(0, 7))
+    if (monthPrefix(ym) === monthOf) setYm(currentMonth())
+  }
   // The day open, and the bet in it being edited (as `as`, when settling one).
   const [day, setDay] = useState<{ date: string; edit?: { id: string; as?: BetStatus } } | null>(null)
   const openDay = useCallback((date: string) => setDay({ date }), [])
@@ -328,8 +336,11 @@ export default function App() {
   const money = useMemo(() => moneyFormat(unit), [unit])
   // The expenses have their own currency (never units, never the bets' dollars): their subtree gets this instead.
   const expenseMoney = useMemo(() => currencyFormat(settings.expenseCurrency), [settings.expenseCurrency])
+  // The expenses as they read in today's main currency (see inMain): what is shown, added up, compared and exported.
+  // The rows themselves (`expenses.rows`) are what is written, backed up and restored.
+  const shownExpenses = useMemo(() => expenses.rows.map((e) => inMain(e, settings.expenseCurrency)), [expenses.rows, settings.expenseCurrency])
   // What the shown month spent, once: the Expenses view and Expense settings read the same figures.
-  const expenseMonth = useMemo(() => monthSpend(expenses.rows, ym, cards.rows), [expenses.rows, ym, cards.rows])
+  const expenseMonth = useMemo(() => monthSpend(shownExpenses, ym, cards.rows), [shownExpenses, ym, cards.rows])
 
   // The bankroll is a balance over every bet, whatever the range. Until both
   // the settings (for the starting bankroll) and the deposits and withdrawals
@@ -354,13 +365,13 @@ export default function App() {
     setRange(next)
     saveRange(next)
   }, [])
-  const ranged = useMemo(() => filterRange(bets ?? [], range, todayStr()), [bets, range])
+  const ranged = useMemo(() => filterRange(bets ?? [], range, today), [bets, range, today])
   const scoped = useMemo(() => summarize(ranged), [ranged])
   // A settled sports bet in the range with no stake: what a default stake would have filled in (casino plays, free
   // bets and pending ones aside), and so what the ROI card's tip is about.
   const stakeMissing = useMemo(() => ranged.some((b) => !isCasinoBet(b) && (b.status === 'won' || b.status === 'lost') && b.stake === null), [ranged])
   const rangeName = range.kind === 'all' ? null : t(`range.${range.kind}`)
-  const historyRange = useMemo(() => (rangeName === null ? null : { name: rangeName, bounds: rangeBounds(range, todayStr()) }), [range, rangeName])
+  const historyRange = useMemo(() => (rangeName === null ? null : { name: rangeName, bounds: rangeBounds(range, today) }), [range, rangeName, today])
 
   const dayMap = useMemo(() => {
     const map = new Map<string, DaySummary>()
@@ -403,7 +414,7 @@ export default function App() {
     }),
     [activeUserId]
   )
-  const openList = useMemo(() => openBets(bets ?? [], todayStr()), [bets])
+  const openList = useMemo(() => openBets(bets ?? [], today), [bets, today])
 
   // The monthly loss limit watches the current calendar month, whatever the
   // range or the calendar page. A dismissal is per month and level.
@@ -700,43 +711,47 @@ export default function App() {
     [expenses, activeUserId, done, savedNote, t, tn]
   )
 
+  // As saved, not as shown (see shownExpenses): what an edit that leaves the amount alone, or an Undo, writes back.
+  const savedExpense = useCallback((e: Expense): Expense => expenses.rows.find((x) => x.id === e.id) ?? e, [expenses.rows])
+
   const handleUpdateExpense = useCallback(
-    async (id: string, input: ExpenseInput): Promise<void> => {
+    async (id: string, edited: ExpenseInput): Promise<void> => {
+      const input = keepOriginal(edited, expenses.rows.find((e) => e.id === id) ?? null, settings.expenseCurrency)
       done(await expenses.update(id, input), savedNote(t('toast.expenseUpdated'), input.date))
     },
-    [expenses, done, savedNote, t]
+    [expenses, settings.expenseCurrency, done, savedNote, t]
   )
 
   const handleDeleteExpense = useCallback(
-    async (e: Expense): Promise<void> => {
+    async (shown: Expense): Promise<void> => {
       try {
+        const e = savedExpense(shown)
         done(await expenses.remove(e.id), savedNote(t('toast.expenseDeleted')), () => expenses.restore(e))
       } catch (err) {
         showError(err)
       }
     },
-    [expenses, done, savedNote, showError, t]
+    [expenses, savedExpense, done, savedNote, showError, t]
   )
 
   // ---- Expenses that repeat every month (migration 010) ----
 
   // The templates put off with "Not now" this month, on this device.
-  const repeatToday = todayStr()
-  const repeatMonth = repeatToday.slice(0, 7)
+  const repeatMonth = today.slice(0, 7)
   const [laterIds, setLaterIds] = useState<string[]>([])
   useEffect(() => {
     setLaterIds(activeUserId ? loadLater(activeUserId, repeatMonth) : [])
   }, [activeUserId, repeatMonth])
   // What is due this month: only with 010 seen and the list loaded (a template not yet loaded is not "not due").
   const repeatsDue = useMemo(
-    () => (has010 && expenses.loaded && cards.loaded ? dueRepeats(expenses.rows, repeatToday).filter((d) => !laterIds.includes(d.template.id)) : []),
-    [has010, expenses.loaded, cards.loaded, expenses.rows, laterIds, repeatToday]
+    () => (has010 && expenses.loaded && cards.loaded ? dueRepeats(shownExpenses, today).filter((d) => !laterIds.includes(d.template.id)) : []),
+    [has010, expenses.loaded, cards.loaded, shownExpenses, laterIds, today]
   )
 
   /** The template's own flag: a series stopped, or started again. */
   const setTemplateRepeats = useCallback(
-    (template: Expense, repeats: boolean): Promise<boolean> => expenses.update(template.id, { ...EXPENSES_SPEC.toInput(template), repeats, repeatOf: null }),
-    [expenses]
+    (template: Expense, repeats: boolean): Promise<boolean> => expenses.update(template.id, { ...EXPENSES_SPEC.toInput(savedExpense(template)), repeats, repeatOf: null }),
+    [expenses, savedExpense]
   )
 
   const handleStopRepeat = useCallback(
@@ -887,9 +902,9 @@ export default function App() {
 
   const handleExportExpenses = useCallback(() => {
     if (!expenses.loaded || !cards.loaded || !settingsLoaded || expenses.rows.length === 0) return
-    const n = downloadExpensesCsv(expenses.rows, cards.rows, settings.expenseCurrency)
+    const n = downloadExpensesCsv(shownExpenses, cards.rows, settings.expenseCurrency)
     setToast({ kind: 'ok', text: t('toast.expensesExported', { expenses: tn('expense', n) }) })
-  }, [expenses.loaded, expenses.rows, cards.loaded, cards.rows, settingsLoaded, settings.expenseCurrency, setToast, t, tn])
+  }, [expenses.loaded, expenses.rows.length, shownExpenses, cards.loaded, cards.rows, settingsLoaded, settings.expenseCurrency, setToast, t, tn])
 
   /** One AI reading: the image, today, the language, the currency and the active cards' names and last digits (never their ids). */
   const runExtract = useCallback(
@@ -1490,8 +1505,8 @@ export default function App() {
       : !cards.loaded || !expenses.loaded
         ? 'loading'
         : null
-  const editingExpense = expenseSheet?.kind === 'edit' ? (expenses.rows.find((e) => e.id === expenseSheet.id) ?? null) : null
-  const repeatTemplate = expenseSheet?.kind === 'repeat' ? (expenses.rows.find((e) => e.id === expenseSheet.templateId) ?? null) : null
+  const editingExpense = expenseSheet?.kind === 'edit' ? (shownExpenses.find((e) => e.id === expenseSheet.id) ?? null) : null
+  const repeatTemplate = expenseSheet?.kind === 'repeat' ? (shownExpenses.find((e) => e.id === expenseSheet.templateId) ?? null) : null
   const closeExpenseSettings = (): void => {
     setExpenseSettings(null)
     // Back to the sheet the card was added from, with what was typed and the new card chosen.
@@ -1655,7 +1670,7 @@ export default function App() {
                 onPrevMonth={() => setYm((m) => addMonths(m, -1))}
                 onNextMonth={() => setYm((m) => addMonths(m, 1))}
                 onThisMonth={() => setYm(currentMonth())}
-                expenses={expenses.rows}
+                expenses={shownExpenses}
                 month={expenseMonth}
                 cards={cards.rows}
                 budgets={budgets.rows}
@@ -1789,8 +1804,9 @@ export default function App() {
             settings={settings}
             account={{ id: activeUserId, email: activeEmail }}
             oddsFormat={settings.oddsFormat}
-            restoreReady={moves.loaded && settingsLoaded}
-            backupReady={moves.loaded && settingsLoaded && expenses.loaded && cards.loaded && budgets.loaded}
+            betsReady={sync.loaded}
+            restoreReady={sync.loaded && moves.loaded && settingsLoaded}
+            backupReady={sync.loaded && moves.loaded && settingsLoaded && expenses.loaded && cards.loaded && budgets.loaded}
             currencyWritable={has008}
             expensesHere={expensesHere}
             batches={batches}
@@ -1844,7 +1860,7 @@ export default function App() {
                 startAt={expenseSheet.kind === 'add' && expenseSheet.scan ? 'scan' : undefined}
                 cards={cards.rows}
                 cardsLoaded={cards.loaded}
-                existing={expenses.rows}
+                existing={shownExpenses}
                 last={activeUserId ? loadExpenseLast(activeUserId) : null}
                 currency={settings.expenseCurrency}
                 demo={import.meta.env.MODE === 'demo'}
@@ -1884,7 +1900,7 @@ export default function App() {
                 section={expenseSettings}
                 cards={cards.rows}
                 budgets={budgets.rows}
-                expenses={expenses.rows}
+                expenses={shownExpenses}
                 month={expenseMonth}
                 ym={ym}
                 cardsLoaded={cards.loaded}

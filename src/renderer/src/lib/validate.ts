@@ -85,7 +85,7 @@ export class InputError extends Error {
 
 /** Tags are free text: collapse whitespace, cap the length, keep the user's casing. */
 function cleanTag(value: string | undefined): string {
-  return (value ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_TAG_LENGTH)
+  return cleanText(value, MAX_TAG_LENGTH)
 }
 
 function cleanStake(value: number | null | undefined): number | null {
@@ -210,7 +210,7 @@ export function normalizeInput(input: BetInput): CleanBet {
     odds,
     closingOdds,
     status,
-    note: (input.note ?? '').trim().slice(0, MAX_NOTE_LENGTH),
+    note: cleanNote(input.note),
     sport: cleanTag(input.sport),
     book: cleanTag(input.book),
     betType: cleanTag(input.betType)
@@ -260,7 +260,7 @@ export function normalizeMove(input: MoveInput): CleanMove {
   const amount = roundCents(input.amount)
   if (amount === 0) throw new InputError('moveZero', 'Amount cannot be zero')
   if (Math.abs(amount) > MAX_AMOUNT) throw new InputError('amountRange', 'Amount is out of range')
-  return { date: input.date, amount, note: (input.note ?? '').trim().slice(0, MAX_NOTE_LENGTH) }
+  return { date: input.date, amount, note: cleanNote(input.note) }
 }
 
 export const MAX_MERCHANT_LENGTH = 80
@@ -276,10 +276,19 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  */
 function cleanText(value: unknown, max: number): string {
   const text = typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() : ''
+  return capText(text, max)
+}
+
+function capText(text: string, max: number): string {
   if (text.length <= max) return text
   let cut = text.slice(0, max)
   if (/[\ud800-\udbff]$/.test(cut)) cut = cut.slice(0, -1)
   return cut.trimEnd()
+}
+
+/** A bet's or a move's note: as cleanText, but it keeps its line breaks, tabs and spaces. */
+function cleanNote(value: string | undefined): string {
+  return capText((value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim(), MAX_NOTE_LENGTH)
 }
 
 /** The most a rate can be: numeric(18, 8) has ten digits before the point, and no real rate comes near. */

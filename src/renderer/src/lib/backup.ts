@@ -11,6 +11,7 @@ import {
   type Settings,
   type SettingsPatch
 } from '../../../shared/types'
+import { downloadText } from './download'
 import { duplicateKey } from './importPlan'
 import { needsRepeats, planExpenses, type ExpensesHere, type ExpensesPlan } from './restoreExpenses'
 import type { StringKey } from './strings'
@@ -133,15 +134,7 @@ export function downloadBackup(backup: Backup): void {
   const d = new Date(backup.exportedAt)
   const pad = (n: number): string => String(n).padStart(2, '0')
   const name = `bettracker-backup-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  URL.revokeObjectURL(url)
+  downloadText(name, JSON.stringify(backup, null, 2), 'application/json')
 }
 
 /** An entry of the file that can't be restored, and why. */

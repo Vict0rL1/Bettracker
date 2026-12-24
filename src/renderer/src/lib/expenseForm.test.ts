@@ -15,7 +15,9 @@ import {
   parseAmountText,
   pasteIsTyping,
   resumedDraft,
-  storedFx
+  storedFx,
+  inMain,
+  keepOriginal
 } from './expenseForm'
 import { fxView } from './expenseFx'
 import { normalizeExpense } from './validate'
@@ -40,6 +42,32 @@ const expense = (over: Partial<Expense> = {}): Expense => ({
   createdAt: '2026-11-17T08:00:00Z',
   updatedAt: '2026-11-17T08:00:00Z',
   ...over
+})
+
+describe('inMain: an expense paid in what is now the main currency', () => {
+  // Saved while the main currency was the US dollar.
+  const cad = expense({ amount: 14.25, originalAmount: 20, originalCurrency: 'CAD', fxRate: 0.7125 })
+
+  it('reads as what was paid, and nothing else changes', () => {
+    expect(inMain(cad, 'CAD')).toEqual({ ...cad, amount: 20, originalAmount: null, originalCurrency: null, fxRate: null })
+    // Any other expense is the very same row.
+    expect(inMain(cad, 'USD')).toBe(cad)
+    const plain = expense()
+    expect(inMain(plain, 'CAD')).toBe(plain)
+  })
+
+  it('an edit that leaves the amount alone keeps what was saved with it; another amount is a new one', () => {
+    const input = draftToInput({ ...draftOf(inMain(cad, 'CAD'), 'CAD'), category: 'food' }, 'manual', 'CAD')
+    expect(input).toMatchObject({ amount: 20, originalAmount: null })
+    expect(keepOriginal(input, cad, 'CAD')).toEqual({ ...input, amount: 14.25, originalAmount: 20, originalCurrency: 'CAD', fxRate: 0.7125 })
+    const other = { ...input, amount: 21 }
+    expect(keepOriginal(other, cad, 'CAD')).toBe(other)
+    // Edited to another currency, or a row with nothing of the sort: as typed.
+    const eur = { ...input, amount: 20, originalAmount: 13, originalCurrency: 'EUR', fxRate: 1.54 }
+    expect(keepOriginal(eur, cad, 'CAD')).toBe(eur)
+    expect(keepOriginal(input, expense({ amount: 20 }), 'CAD')).toBe(input)
+    expect(keepOriginal(input, null, 'CAD')).toBe(input)
+  })
 })
 
 describe('parseAmountText: what a person typed, read the way they meant it', () => {

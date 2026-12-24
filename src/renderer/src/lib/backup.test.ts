@@ -196,7 +196,7 @@ describe('readBackup', () => {
       ...[1, 2, 3].map((n) => `card ${n}`),
       ...[1, 2, 3].map((n) => `budget ${n}`)
     ])
-    expect(read.bad[4]).toMatchObject({ key: 'invalid.expenseCard' })
+    expect(read.bad[3]).toMatchObject({ key: 'invalid.expenseCard' })
     // The second e1 is the same id again; the unknown category is filed as other.
     expect(read.backup.expenses?.map((e) => e.id)).toEqual([e1.id, e3.id])
     expect(read.backup.expenses?.[1]).toMatchObject({ category: 'other', merchant: 'Bar Uno' })

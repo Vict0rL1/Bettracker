@@ -1,6 +1,7 @@
 import type { Expense, ExpenseCard } from '../../../shared/types'
 import { escapeField, guardCell } from './csv'
 import { todayStr } from './dates'
+import { downloadText } from './download'
 
 /**
  * The expenses as a CSV file, for a spreadsheet. Written the way the bets'
@@ -58,14 +59,6 @@ export function expensesToCsv(list: readonly Expense[], cards: readonly ExpenseC
 
 /** Downloads bettracker-expenses-YYYY-MM-DD.csv (local date); returns the row count. Works in the PWA and Electron alike. */
 export function downloadExpensesCsv(list: readonly Expense[], cards: readonly ExpenseCard[], currency: string): number {
-  const blob = new Blob([expensesToCsv(list, cards, currency)], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `bettracker-expenses-${todayStr()}.csv`
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  URL.revokeObjectURL(url)
+  downloadText(`bettracker-expenses-${todayStr()}.csv`, expensesToCsv(list, cards, currency), 'text/csv;charset=utf-8')
   return list.length
 }

@@ -533,3 +533,38 @@ test('on a 320px phone, in Spanish, the sheet and the review in another currency
   await fits()
   await expect(page.locator('.exp-review-add')).toHaveText('Añadir 2 gastos')
 })
+
+test('paid in CAD while the main currency was USD: with CAD as the main one it counts as the CAD paid, and an edit that leaves the amount alone loses nothing', async ({ page }) => {
+  const id = '30000000-0000-4000-8000-000000000001'
+  const day = '2026-11-05'
+  await page.clock.setFixedTime(new Date(2026, 10, 20, 12, 0))
+  await boot(page, {
+    backend: 'live',
+    view: 'expenses',
+    cards: [],
+    expenses: [expense({ id, date: day, amount: 14.25, originalAmount: 20, originalCurrency: 'CAD', fxRate: 0.7125, merchant: 'Metro', category: 'groceries' })],
+    budgets: [],
+    settings: { expenseCurrency: 'CAD' }
+  })
+  const row = page.locator('.exp-row', { hasText: 'Metro' })
+  await expect(row).toContainText('$20.00')
+  await expect(row.locator('.exp-original')).toHaveCount(0)
+  await expect(page.locator('.hero').first()).toContainText('$20.00')
+
+  await row.locator('.exp-edit').click()
+  const sheet = page.locator('.expense-modal')
+  await expect(sheet.locator('.exp-amount')).toHaveValue('20.00')
+  await sheet.locator('.cat-chip[data-cat="food"]').click()
+  await sheet.locator('.exp-save').click()
+  await expect(sheet).toHaveCount(0)
+  const stored = (): Promise<unknown> =>
+    page.evaluate(() => (JSON.parse(localStorage.getItem('e2e:expenses') ?? '[]') as Record<string, unknown>[]).map((r) => [r.category, Number(r.amount), Number(r.original_amount), r.original_currency, Number(r.fx_rate)]))
+  await expect.poll(stored).toEqual([['food', 14.25, 20, 'CAD', 0.7125]])
+
+  // Another amount: an expense of the main currency from then on.
+  await row.locator('.exp-edit').click()
+  await sheet.locator('.exp-amount').fill('21')
+  await sheet.locator('.exp-save').click()
+  await expect(row).toContainText('$21.00')
+  await expect.poll(stored).toEqual([['food', 21, 0, null, 0]])
+})

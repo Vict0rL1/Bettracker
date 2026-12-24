@@ -54,6 +54,7 @@ export default function BalanceChart({ bets, lifetime, rangeName, range, ym, ban
     [view, effective, bets, ym]
   )
 
+  const today = todayStr()
   // The bankroll is a level, not a period: it never restarts at zero. A range
   // or a month only chooses which stretch of it to draw.
   const bankrollPoints = useMemo(() => {
@@ -61,9 +62,9 @@ export default function BalanceChart({ bets, lifetime, rangeName, range, ym, ban
     const bounds =
       effective === 'month'
         ? { from: `${monthPrefix(ym)}-01`, to: `${monthPrefix(ym)}-${pad2(daysInMonth(ym))}` }
-        : rangeBounds(range, todayStr())
+        : rangeBounds(range, today)
     return bankrollSeries(bets, moves, bankroll.start, bounds)
-  }, [view, bankroll, effective, ym, range, bets, moves])
+  }, [view, bankroll, effective, ym, range, today, bets, moves])
 
   // Units are drawn as units, so the axis ticks land on whole units. The P/L
   // curve opens at 0 the day before its first point (withOpening), as the

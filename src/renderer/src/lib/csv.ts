@@ -1,4 +1,5 @@
 import type { Bet, BetInput, BetStatus, OddsFormat } from '../../../shared/types'
+import { downloadText } from './download'
 import { fromAmerican, fromFractional } from './odds'
 import type { StringKey } from './strings'
 import { InputError, isValidDate, normalizeInput, storableOdds } from './validate'
@@ -57,24 +58,31 @@ export function downloadCsv(bets: readonly Bet[]): number {
   const stamp = new Date()
   const pad = (n: number): string => String(n).padStart(2, '0')
   const name = `bettracker-export-${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())}.csv`
-  const blob = new Blob([betsToCsv(bets)], { type: 'text/csv;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  URL.revokeObjectURL(url)
+  downloadText(name, betsToCsv(bets), 'text/csv;charset=utf-8')
   return bets.length
+}
+
+/** A file's text: UTF-8, or Windows-1252 when it can't be (what a spreadsheet's plain "CSV" often is), so accents survive. */
+export function decodeText(bytes: ArrayBuffer): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
 }
 
 /**
  * Split CSV text into rows of fields, honouring quoted fields that contain
  * commas, quotes ("" escapes) and newlines. Accepts CRLF or LF line endings.
  */
-export function parseCsv(text: string): string[][] {
+export const parseCsv = (text: string): string[][] => parseCsvLines(text).rows
+
+/** The same, with the line of the file each row starts on (a blank line, or a note of several, moves the next ones on). */
+function parseCsvLines(text: string): { rows: string[][]; lines: number[] } {
   const rows: string[][] = []
+  const lines: number[] = []
+  let line = 1
+  let start = 1
   let row: string[] = []
   let field = ''
   let quoted = false
@@ -87,12 +95,17 @@ export function parseCsv(text: string): string[][] {
   const endRow = (): void => {
     endField()
     // Ignore blank trailing lines rather than importing an empty bet.
-    if (row.length > 1 || row[0] !== '') rows.push(row)
+    if (row.length > 1 || row[0] !== '') {
+      rows.push(row)
+      lines.push(start)
+    }
     row = []
+    start = line
   }
 
   for (let i = 0; i < src.length; i++) {
     const c = src[i]
+    if (c === '\n') line++
     if (quoted) {
       if (c === '"') {
         if (src[i + 1] === '"') {
@@ -113,7 +126,7 @@ export function parseCsv(text: string): string[][] {
     else field += c
   }
   if (field !== '' || row.length > 0) endRow()
-  return rows
+  return { rows, lines }
 }
 
 /** Why a line was left out, as the review step says it (in the user's language). */
@@ -225,16 +238,36 @@ const STATUS_WORDS: Record<string, BetStatus> = {
   unsettled: 'pending'
 }
 
-/** Money may arrive as "$1,234.50", "(45.00)" for negatives, or plain "-45". */
-function parseMoney(raw: string): number | null {
-  const cleaned = raw.trim().replace(/[$€£\s,]/g, '')
+/**
+ * Money may arrive as "$1,234.50", "1.234,50", "12,50", "(45.00)" for
+ * negatives, or plain "-45". With both marks the last one is the decimal; a
+ * comma alone is a decimal before one or two digits and groups thousands
+ * before exactly three. Anything else is no amount: the line is reported,
+ * never read as a hundred times more. A point before three digits ("1.234")
+ * is a decimal unless `decimalComma`: the file writes its decimals with a
+ * comma, so that point can only group thousands.
+ */
+function parseMoney(raw: string, decimalComma = false): number | null {
+  const cleaned = raw.trim().replace(/[$€£\s]/g, '').replace(/[\u2212\u2013]/g, '-')
   if (cleaned === '') return null
   const negated = /^\(.*\)$/.test(cleaned)
-  const body = negated ? cleaned.slice(1, -1) : cleaned
-  const n = Number(body)
-  if (!Number.isFinite(n)) return null
-  return negated ? -n : n
+  const [, sign, body] = /^([+-]?)(.*)$/.exec(negated ? cleaned.slice(1, -1) : cleaned) as RegExpExecArray
+  let plain: string
+  if (/^\d*\.?\d*$/.test(body)) plain = decimalComma && /^\d{1,3}\.\d{3}$/.test(body) ? body.replace('.', '') : body
+  else if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(body)) plain = body.replace(/,/g, '')
+  else if (/^\d{1,3}(\.\d{3})+(,\d*)?$/.test(body)) plain = body.replace(/\./g, '').replace(',', '.')
+  else if (DECIMAL_COMMA.test(body)) plain = body.replace(',', '.')
+  else return null
+  if (!/\d/.test(plain)) return null
+  const n = Number(plain)
+  return negated || sign === '-' ? -n : n
 }
+
+/** "12,50", "7,5": a comma that can only be a decimal one. */
+const DECIMAL_COMMA = /^\d*,\d{1,2}$/
+
+/** The file writes its decimals with a comma: some amount in it can only be read that way ("12,50", "1.234,50"). */
+const writesDecimalComma = (cells: readonly string[]): boolean => cells.some((c) => /(^|[^\d.,])(\d*|\d{1,3}(\.\d{3})+),\d{1,2}\)?$/.test(c.trim().replace(/[$€£\s]/g, '')))
 
 /*
  * Odds cells. Each is read into a shape before anything is decided:
@@ -413,7 +446,7 @@ function readOdds(raw: string, shape: OddsShape, reading: OddsReading, fallback:
  * is the user's setting, used only when a file gives no other clue.
  */
 export function parseBetsCsv(text: string, oddsFormat: OddsFormat = 'decimal'): ImportResult {
-  const rows = parseCsv(text)
+  const { rows, lines: startsOn } = parseCsvLines(text)
   const none = { rows: [], lines: [], rejected: [], skipped: 0, noStake: 0 }
   if (rows.length === 0) return { ...none, errors: ['The file is empty.'], fileProblem: 'csv.fileEmpty' }
 
@@ -450,6 +483,7 @@ export function parseBetsCsv(text: string, oddsFormat: OddsFormat = 'decimal'): 
   }
 
   const body = rows.slice(1)
+  const decimalComma = writesDecimalComma(body.flatMap((r) => [at(r, 'amount'), at(r, 'stake')]))
   const oddsShapes = body.map((r) => oddsShape(at(r, 'odds')))
   const closingShapes = body.map((r) => oddsShape(at(r, 'closing_odds')))
   const reading = oddsReading(
@@ -472,7 +506,7 @@ export function parseBetsCsv(text: string, oddsFormat: OddsFormat = 'decimal'): 
 
   for (let r = 1; r < rows.length; r++) {
     const row = rows[r]
-    const line = r + 1
+    const line = startsOn[r]
     const date = at(row, 'date').trim()
     if (!isValidDate(date)) {
       reject(line, `"${date}" is not a YYYY-MM-DD date.`, 'csv.date', { value: date })
@@ -480,7 +514,7 @@ export function parseBetsCsv(text: string, oddsFormat: OddsFormat = 'decimal'): 
     }
 
     const amountRaw = at(row, 'amount')
-    const amount = parseMoney(amountRaw)
+    const amount = parseMoney(amountRaw, decimalComma)
     if (amountRaw.trim() !== '' && amount === null) {
       reject(line, `"${amountRaw}" is not a number.`, 'csv.amount', { value: amountRaw.trim() })
       continue
@@ -497,7 +531,7 @@ export function parseBetsCsv(text: string, oddsFormat: OddsFormat = 'decimal'): 
     }
 
     const stakeRaw = at(row, 'stake')
-    const stake = parseMoney(stakeRaw)
+    const stake = parseMoney(stakeRaw, decimalComma)
     if (stakeRaw.trim() !== '' && (stake === null || stake < 0)) {
       reject(line, `"${stakeRaw}" is not a valid stake.`, 'csv.stake', { value: stakeRaw.trim() })
       continue

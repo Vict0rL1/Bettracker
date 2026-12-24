@@ -446,3 +446,42 @@ test('saving an occurrence without touching its box leaves the series as it is n
   await expect.poll(async () => (await server(page)).find((r) => r.id === occ)?.amount).toBe(16.49)
   expect((await server(page)).find((r) => r.id === NETFLIX)?.repeats).toBe(false)
 })
+
+test('two devices and one month: the same id for both, and one that arrives while the sheet is open is said, never doubled', async ({ page }) => {
+  await page.clock.setFixedTime(on('2026-11-20'))
+  await boot(page, { backend: 'live', view: 'expenses', cards: [cardA], expenses: [netflix()], budgets: [], settings: {} })
+  const due = page.locator('.repeat-due')
+  const occurrences = async (): Promise<Row[]> => (await server(page)).filter((r) => r.repeat_of === NETFLIX)
+  await due.locator('.repeat-add').click()
+  const sheet = page.locator('.expense-modal')
+  await sheet.locator('.exp-save').click()
+  await expect(sheet).toHaveCount(0)
+  await expect.poll(async () => (await occurrences()).length).toBe(1)
+  // Made from the template and the month: another device adding it too writes this same row.
+  const [first] = await occurrences()
+  expect(String(first.id)[14]).toBe('8')
+
+  // Deleted here, it is offered again; the sheet opens, and meanwhile another device's version adds its own.
+  await page.locator('.exp-row', { hasText: 'Netflix' }).locator('.exp-delete').click()
+  await page.locator('.exp-row', { hasText: 'Netflix' }).locator('.exp-delete').click()
+  await expect.poll(async () => (await occurrences()).length).toBe(0)
+  await due.locator('.repeat-add').click()
+  await page.evaluate(
+    (row) => {
+      const all = JSON.parse(localStorage.getItem('e2e:expenses') ?? '[]') as Record<string, unknown>[]
+      localStorage.setItem('e2e:expenses', JSON.stringify([...all, row]))
+    },
+    { ...first, id: '20000000-0000-4000-8000-0000000000aa', updated_at: '2026-11-20T17:30:00.000Z' }
+  )
+  await page.evaluate(() => void window.dispatchEvent(new Event('online')))
+  await expect(page.locator('.exp-row', { hasText: 'Netflix' })).toHaveCount(1)
+  await sheet.locator('.exp-save').click()
+  await expect(sheet.locator('.form-error')).toHaveText('Netflix is already there for that month, maybe added on another device.')
+  expect(await occurrences()).toHaveLength(1)
+
+  // For another month it goes in.
+  await sheet.locator('.exp-date').fill('2026-09-15')
+  await sheet.locator('.exp-save').click()
+  await expect(sheet).toHaveCount(0)
+  await expect.poll(async () => (await occurrences()).map((r) => r.date).sort()).toEqual(['2026-09-15', '2026-11-15'])
+})
