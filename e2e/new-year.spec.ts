@@ -28,7 +28,7 @@ test('Dec 31 into Jan 1: "This month" empties everywhere at once, the calendar t
   await page.clock.fastForward('05:00')
   await expect(tiles(page).first()).toContainText('$0.00')
   await expect(page.locator('.cal-cell.is-today')).toContainText('1')
-  await expect(page.locator('.cal-cell.is-today')).toHaveAccessibleName(/January 1/)
+  await expect(page.locator('.cal-cell.is-today')).toHaveAttribute('title', /^Jan 1, 2027/)
 })
 
 test('Expenses: the month on screen turns with the calendar and offers what repeats; a past month being looked at stays', async ({ page }) => {

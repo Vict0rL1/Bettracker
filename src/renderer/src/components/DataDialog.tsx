@@ -6,7 +6,7 @@ import { expensesHeld, readBackup, planRestore, type Backup, type BadEntry, type
 import { batchStatus, type BatchLive, type BatchStatus, type PartStatus, type RecoveryAction, type SettingsStatus } from '../lib/batchStatus'
 import { refusalText } from '../lib/betForm'
 import { decodeText, parseBetsCsv, type ImportResult, type Rejection } from '../lib/csv'
-import { humanDate } from '../lib/dates'
+import { humanDate, localDate } from '../lib/dates'
 import { useLang } from '../lib/i18n'
 import { fingerprint, planImport, type ImportPlan, type PlannedRow } from '../lib/importPlan'
 import { useMoney } from '../lib/money'
@@ -454,7 +454,7 @@ export default function DataDialog(props: Props) {
               <p className="draft-note imp-same" role="status">
                 {running
                   ? t('imp.sameFileRunning', { done: running.done, total: running.total })
-                  : t('imp.sameFileDone', { date: humanDate(earlier.at.slice(0, 10)), bets: tn('bet', earlier.ids.length) })}
+                  : t('imp.sameFileDone', { date: humanDate(localDate(earlier.at)), bets: tn('bet', earlier.ids.length) })}
               </p>
             )}
             <p className="imp-summary" aria-live="polite">
@@ -542,7 +542,7 @@ export default function DataDialog(props: Props) {
           {t('backup.restoreTitle', { file: step.file })}
         </h3>
         <p className="hint">
-          {t('backup.from', { email: backup.account.email ?? '—', date: backup.exportedAt ? humanDate(backup.exportedAt.slice(0, 10)) : '—' })}
+          {t('backup.from', { email: backup.account.email ?? '—', date: localDate(backup.exportedAt) ? humanDate(localDate(backup.exportedAt)) : '—' })}
         </p>
         {step.changed && (
           <p className="draft-note plan-changed" role="status">
@@ -747,7 +747,7 @@ export default function DataDialog(props: Props) {
                     <span className="data-batch-text">
                       <strong>{b.file}</strong>
                       <span className="hint">
-                        {humanDate(b.at.slice(0, 10))} · {tn('bet', b.ids.length)}
+                        {humanDate(localDate(b.at))} · {tn('bet', b.ids.length)}
                         {b.moveIds && b.moveIds.length > 0 ? ` · ${t('data.movesN', { n: b.moveIds.length })}` : ''}
                         {b.restore?.expenses ? ` · ${expenseItems({ expenses: b.restore.expenses.expenses.length, cards: b.restore.expenses.cards.length, budgets: b.restore.expenses.budgets.length })}` : ''}
                         {b.restore?.settings ? ` · ${t('data.settingsOnly')}` : ''} · <span className="data-batch-state">{batchState(b, st)}</span>
@@ -959,7 +959,7 @@ function RestoreResult({
       <h3 ref={headRef} tabIndex={-1}>
         {t(batch.kind === 'restore' ? 'result.title' : 'result.importTitle', { file: batch.file })}
       </h3>
-      <p className="hint">{humanDate(batch.at.slice(0, 10))}</p>
+      <p className="hint">{humanDate(localDate(batch.at))}</p>
       <dl className="result-parts" aria-live="polite">
         <div className={`result-part is-${st.bets.state}${st.bets.gap ? ' has-gap' : ''} result-bets`}>
           <dt>{t('result.betsLabel')}</dt>

@@ -18,6 +18,12 @@ export function todayStr(): string {
   return toDateStr(d.getFullYear(), d.getMonth(), d.getDate())
 }
 
+/** The local date of a moment (an ISO time), as todayStr() was then: never the UTC one. '' for no time at all. */
+export function localDate(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : toDateStr(d.getFullYear(), d.getMonth(), d.getDate())
+}
+
 export function currentMonth(): MonthKey {
   const d = new Date()
   return { year: d.getFullYear(), month: d.getMonth() }

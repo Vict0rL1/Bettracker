@@ -63,7 +63,7 @@ test.describe('pending bets', () => {
     // The menu button carries the count, closed; the menu's item opens the panel.
     const btn = page.locator('.menu-btn')
     await expect(btn.locator('.pending-badge')).toHaveText('3')
-    await expect(btn).toHaveAttribute('aria-label', 'Menu · 3 pending bets')
+    await expect(btn).toHaveAttribute('aria-label', 'Menu · 3 bets pending')
     await menu(page, '.pending-btn')
     const panel = page.locator('.pending-modal')
     await expect(panel.locator('.pend-item')).toHaveCount(3)

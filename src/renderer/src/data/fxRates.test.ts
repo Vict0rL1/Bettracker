@@ -243,6 +243,18 @@ describe('getRate — when the service can’t give one', () => {
     expect(s.calls).toHaveLength(3)
   })
 
+  it('a 401 or a 403 says nothing of the pair: the last rate known is used, and the service is asked again', async () => {
+    expect(await rates(service(() => rate(1.4034, '2026-11-12'))).getRate('USD', 'CAD', '2026-11-12')).toMatchObject({ ok: true })
+    let status = 403
+    const s = service(() => (status === 200 ? rate(1.41, '2026-11-13') : json({ message: 'no' }, status)))
+    const { getRate } = rates(s)
+    expect(await getRate('USD', 'CAD', '2026-11-13')).toMatchObject({ ok: true, rate: 1.4034, source: 'last' })
+    status = 401
+    expect(await getRate('USD', 'CAD', '2026-11-13')).toMatchObject({ ok: true, source: 'last' })
+    status = 200
+    expect(await getRate('USD', 'CAD', '2026-11-13')).toMatchObject({ ok: true, rate: 1.41, source: 'service' })
+  })
+
   it('a pair the service doesn’t have (4xx) is unsupported, remembered for the session and not asked for again', async () => {
     const s = service(() => json({ message: 'not found' }, 404))
     const { getRate } = rates(s)

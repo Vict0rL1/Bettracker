@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { xTicks, yAxisFor, type ChartPoint, type ChartView } from '../lib/chartView'
+import { labelsByMonth, xTicks, yAxisFor, type ChartPoint, type ChartView } from '../lib/chartView'
 import { humanDate, monthYearShort, shortDate } from '../lib/dates'
 import { scaledFormat } from '../lib/format'
 import { useLang } from '../lib/i18n'
@@ -35,7 +35,7 @@ export default function BalanceChartInner({ mode, data }: Props) {
   const ticks = useMemo(() => xTicks(data), [data])
   const yAxis = useMemo(() => yAxisFor(mode, data, money.unit !== null), [mode, data, money.unit])
 
-  const spansYears = data.length > 1 && data[0].date.slice(0, 4) !== data[data.length - 1].date.slice(0, 4)
+  const byMonth = labelsByMonth(data)
   const last = data.length > 0 ? data[data.length - 1] : null
   // Green while the bets are ahead: of zero for P/L, of the money put in for a bankroll.
   const ahead = last === null || last.balance >= (bankroll ? (last.funded ?? 0) : 0)
@@ -55,7 +55,7 @@ export default function BalanceChartInner({ mode, data }: Props) {
         <XAxis
           dataKey="date"
           ticks={ticks}
-          tickFormatter={(v) => (spansYears ? monthYearShort(String(v)) : shortDate(String(v)))}
+          tickFormatter={(v) => (byMonth ? monthYearShort(String(v)) : shortDate(String(v)))}
           tick={{ fill: 'var(--text-3)', fontSize: 11 }}
           tickMargin={8}
           minTickGap={12}

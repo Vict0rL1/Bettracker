@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { addDays, addMonths, daysInMonth, firstWeekday, monthPrefix, monthYearShort, toDateStr, weekdayOf } from './dates'
+import { addDays, addMonths, daysInMonth, firstWeekday, localDate, monthPrefix, monthYearShort, toDateStr, weekdayOf } from './dates'
 import { setLang } from './i18n'
 
 beforeEach(() => setLang('en'))
@@ -80,5 +80,14 @@ describe('month keys', () => {
     expect(addMonths({ year: 2026, month: 5 }, -18)).toEqual({ year: 2024, month: 11 })
     expect(monthPrefix({ year: 2026, month: 0 })).toBe('2026-01')
     expect(toDateStr(2026, 10, 3)).toBe('2026-11-03')
+  })
+})
+
+describe('localDate', () => {
+  it('is the local day of a moment, not the UTC one', () => {
+    // Built from local parts, so the case holds in whatever zone the tests run.
+    expect(localDate(new Date(2026, 11, 31, 20, 30).toISOString())).toBe('2026-12-31')
+    expect(localDate(new Date(2027, 0, 1, 0, 5).toISOString())).toBe('2027-01-01')
+    expect(localDate('')).toBe('')
   })
 })
