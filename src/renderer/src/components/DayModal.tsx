@@ -121,13 +121,20 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
     }
   }
 
+  /** What a draft's status, stake and odds give as its amount, as the box would show it. */
+  const workedOut = (d: DayDraft, b: Bet | null): string => {
+    const odds = b?.odds != null && d.odds === formatOdds(b.odds, oddsFormat) ? b.odds : parseOdds(d.odds, oddsFormat)
+    const hint = suggestedAmount(d.status, moneyOf(d.stake), exactOdds(odds, oddsFormat))
+    return hint === null || hint === 0 ? '' : String(Math.abs(hint))
+  }
+
   /** The form for a new bet on this day, or for the edit of `b`: its draft when one was kept. */
   const targetFor = (b: Bet | null, as?: BetStatus): Target => {
     const baseline = b ? fieldsOf(b, as) : BLANK
     const draft = drafts.load(date, b?.id ?? null)
-    // The bet changed after the draft was typed (settled from another list, on another device): its result is the
-    // bet's, never the one the draft still had.
-    const settledSince = draft !== null && b !== null && b.updatedAt > draft.savedAt
+    // The bet got another result after the draft was typed (settled from another list, on another device): that one
+    // counts, never the one the draft still had. Any other change to it (retagged, say) leaves the draft's.
+    const settledSince = draft !== null && b !== null && (draft.was ? draft.was.status !== b.status || draft.was.amount !== b.amount : b.updatedAt > draft.savedAt)
     const fields = draft
       ? { ...fieldsOfDraft(draft), ...(settledSince ? { status: baseline.status, amount: baseline.amount } : {}), ...(as ? { status: as } : {}) }
       : baseline
@@ -136,7 +143,8 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
       fields,
       baseline,
       restored: draft !== null,
-      amountTyped: draft ? draft.amount !== '' : b !== null && as === undefined && b.amount !== null
+      // A draft's amount that its own stake and odds give, for a result other than the bet's, was worked out, not typed.
+      amountTyped: draft ? draft.amount !== '' && !(draft.status !== baseline.status && draft.amount === workedOut(draft, b)) : b !== null && as === undefined && b.amount !== null
     }
   }
 
@@ -194,10 +202,13 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
   const fileId = dayDraftId(date, editingId)
   const fieldsText = JSON.stringify(f)
   const baselineText = JSON.stringify(target.baseline)
+  const wasRef = useRef<DayDraft['was']>(undefined)
+  wasRef.current = edited && { status: edited.status, amount: edited.amount }
   useEffect(() => {
+    const was = wasRef.current
     const now = JSON.parse(fieldsText) as Fields
     const base = JSON.parse(baselineText) as Fields
-    draftsRef.current.save(fileId, sameFields(now, base) ? null : { savedAt: new Date().toISOString(), date, editingId, ...now })
+    draftsRef.current.save(fileId, sameFields(now, base) ? null : { savedAt: new Date().toISOString(), date, editingId, ...now, ...(was ? { was } : {}) })
   }, [fieldsText, baselineText, fileId, date, editingId])
 
   const dayTotal = sumTotal(bets)

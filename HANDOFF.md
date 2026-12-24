@@ -88,10 +88,10 @@ vuelven a entrar. En el móvil, por la URL `Network`, también funciona.
 
 ```bash
 npm ci
-npm test            # 1803 tests unitarios en 69 archivos (vitest)
+npm test            # 1809 tests unitarios en 69 archivos (vitest)
 npm run typecheck   # web + escritorio + e2e
 npm run build       # PWA en dist/
-npm run test:e2e    # 381 comprobaciones Playwright, sin backend (puertos 4183, 4182 y 4181)
+npm run test:e2e    # 390 comprobaciones Playwright, sin backend (puertos 4183, 4182 y 4181)
 bash supabase/tests/run.sh   # migraciones y schema.sql contra un Postgres real
 npm run check:rates # el servicio de tasas de cambio DE VERDAD (necesita internet; no está en el CI principal)
 # La Edge Function de la lectura con IA (opcional; npx descarga Deno):
@@ -546,9 +546,10 @@ El detalle está en cada PR y en sus commits.
   turno (`sayAfter` en `App.tsx`).
 - **El precio exacto de una cuota** (`exactOdds`): la base guarda 3 decimales,
   y −110 (1,90909…) quedaba en 1,909, así que $110 ganaban $99.99. Al resolver
-  se usa el precio que esa cuota representa en el formato del usuario. De −320
-  en adelante aún puede faltar un centavo; arreglarlo del todo pide más
-  decimales en la base.
+  se usa el precio que esa cuota representa en el formato del usuario, si solo
+  uno se guarda así. Desde −317 varios comparten los 3 decimales y se usa el
+  guardado, que puede fallar por centavos; arreglarlo pide más decimales en la
+  base.
 
 ### Importar, restaurar y Deshacer
 
@@ -688,7 +689,7 @@ src/renderer/src/components/expenses/
   ExpenseList, ExpenseSheet, ScanPanel, ScanReview, ExpenseSettings, CardsEditor,
   BudgetEditor, CurrencyPicker, useRates (las tasas que pide una hoja o una revisión), fxText,
   CategoryIcon (los once iconos de categoría), RepeatsDue («Se repiten este mes»)
-e2e/*.spec.ts                       381 comprobaciones (mobile.spec.ts: el móvil;
+e2e/*.spec.ts                       390 comprobaciones (mobile.spec.ts: el móvil;
                                     setup.spec.ts y login.spec.ts: el .env y el inicio de sesión;
                                     resilience.spec.ts: pestañas, almacenamiento, fallos del servidor,
                                     importación cortada, lecturas tardías, paginación, ajustes en vuelo;

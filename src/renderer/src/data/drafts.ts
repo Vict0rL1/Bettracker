@@ -53,6 +53,8 @@ export interface DayDraft {
   sport: string
   book: string
   betType: string
+  /** An edit: the bet's own result when it was typed, to tell whether the bet has another one since. */
+  was?: { status: BetStatus; amount: number | null }
 }
 
 /** The newest day drafts kept; an older one goes when another is started. */
@@ -132,6 +134,9 @@ export function saveDayDraft(userId: string, id: string, draft: DayDraft | null)
   const next = (draft ? [draft, ...rest] : rest).slice(0, MAX_DAY_DRAFTS)
   writeSlot(draftKey(userId, 'day'), next.length === 0 ? null : Object.fromEntries(next.map((d) => [dayDraftId(d.date, d.editingId), d])))
 }
+
+/** A draft that storage refused: it is in this window only, and a reload would lose it. */
+export const draftsOnlyHere = (): boolean => [...memory.values()].some((v) => v !== null)
 
 /** Signed out: this window forgets the user's drafts too. */
 export function forgetDrafts(userId: string): void {

@@ -2412,7 +2412,7 @@ tbody tr:last-child td {
 
 /* Read with the mouse on it, or reached with the keyboard: it stays (Toast.tsx). */
 .toast.is-held {
-  animation: none;
+  animation-name: rise-in, none;
 }
 
 .toast:has(.toast-action) {

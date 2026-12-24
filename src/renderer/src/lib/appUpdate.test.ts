@@ -37,25 +37,38 @@ describe('isBusy', () => {
     expect(isBusy(doc(false, 'INPUT'))).toBe(true)
     expect(isBusy(doc(false, 'TEXTAREA'))).toBe(true)
   })
+
+  it('a draft storage refused: it is in this window only', async () => {
+    const { saveQuickDraft } = await import('../data/drafts')
+    vi.stubGlobal('localStorage', { setItem: () => { throw new Error('full') }, removeItem: () => { throw new Error('full') }, getItem: () => null })
+    saveQuickDraft('u1', { stake: '5', odds: '', sport: '', book: '', betType: '', profit: '' })
+    expect(isBusy(doc(false, 'BODY'))).toBe(true)
+    saveQuickDraft('u1', null)
+    expect(isBusy(doc(false, 'BODY'))).toBe(false)
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('reloadForPart', () => {
   const reload = vi.fn()
   let online = true
+  let worker: object | null = {}
   let store: Map<string, string>
   beforeEach(() => {
     vi.resetModules()
     reload.mockClear()
     online = true
     store = new Map()
-    vi.stubGlobal('window', { location: { reload } })
+    vi.stubGlobal('window', { location: { reload }, addEventListener: () => undefined })
     vi.stubGlobal('document', { querySelector: () => null, activeElement: null })
-    vi.stubGlobal('navigator', { get onLine() { return online } })
+    vi.stubGlobal('navigator', { get onLine() { return online }, get serviceWorker() { return { controller: worker } } })
+    worker = {}
+    online = true
     vi.stubGlobal('sessionStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) })
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  it('reloads once, noting first what to come back to; not again within a minute', async () => {
+  it('reloads once in a tab, noting first what to come back to', async () => {
     const { reloadForPart } = await import('./appUpdate')
     const before = vi.fn()
     expect(reloadForPart(before, 1_000_000)).toBe(true)
@@ -63,7 +76,15 @@ describe('reloadForPart', () => {
     expect(reloadForPart(before, 1_030_000)).toBe(false)
     expect(before).toHaveBeenCalledTimes(1)
     expect(reload).toHaveBeenCalledTimes(1)
-    expect(reloadForPart(undefined, 1_061_000)).toBe(true)
+    // A file that is really missing: the same answer however long after, or every return to the view would reload.
+    expect(reloadForPart(undefined, 9_000_000)).toBe(false)
+  })
+
+  it('not without a service worker: with the connection just gone, nothing could open the page again', async () => {
+    worker = null
+    const { reloadForPart } = await import('./appUpdate')
+    expect(reloadForPart(undefined, 1_000_000)).toBe(false)
+    expect(reload).not.toHaveBeenCalled()
   })
 
   it('not offline: the file can’t come', async () => {

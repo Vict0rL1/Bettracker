@@ -1,3 +1,5 @@
+import { draftsOnlyHere } from '../data/drafts'
+
 /**
  * A new version of the installed app, taken up without leaving the old one
  * broken on screen.
@@ -31,9 +33,12 @@ export function isMissingPart(error: unknown): boolean {
   return /dynamically imported module|importing a module script failed|unable to preload|valid javascript mime type/i.test(text)
 }
 
-/** Something a reload would interrupt: a dialog, the menu, a toast (its Undo), or a box being typed in. */
+/**
+ * Something a reload would interrupt or lose: a dialog, the menu, a toast (its Undo), a box being typed in, changes or
+ * drafts that storage refused (they are in this window only), and the word on an email link that didn't work.
+ */
 export function isBusy(doc: Document): boolean {
-  if (doc.querySelector('[role="dialog"], [role="menu"], .toast')) return true
+  if (doc.querySelector('[role="dialog"], [role="menu"], .toast, .unsaved-notice, .auth-error') || draftsOnlyHere()) return true
   const at = doc.activeElement
   return at !== null && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)
 }
@@ -45,13 +50,14 @@ let updated = false
 
 /**
  * Reload the page for a part that didn't load (`before`: what to note down first, only if it does). False when it
- * would interrupt something, was just tried, or can't help (offline, with no new version waiting).
+ * would interrupt something or can't help: offline, or, with no new version waiting, already tried in this tab or with
+ * no service worker to open the page again if the connection has just dropped.
  */
 export function reloadForPart(before?: () => void, now = Date.now()): boolean {
-  if (isBusy(document) || (!updated && navigator.onLine === false)) return false
+  if (isBusy(document) || (!updated && (navigator.onLine === false || !navigator.serviceWorker?.controller))) return false
   try {
     const last = Number(sessionStorage.getItem(RELOADED_KEY) ?? 0)
-    if (now - last < RETRY_AFTER_MS) return false
+    if (last > 0 && (!updated || now - last < RETRY_AFTER_MS)) return false
     sessionStorage.setItem(RELOADED_KEY, String(now))
   } catch {
     // Nowhere to note that it was tried: a reload could go round and round.

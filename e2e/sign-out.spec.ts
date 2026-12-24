@@ -82,3 +82,24 @@ test('closed before Supabase answered: the next start is signed out too', async 
   await expect(page.locator('.fab')).toHaveCount(0)
   expect([await stored(page, 'bettracker-auth'), await stored(page, 'bettracker:signing-out')]).toEqual([null, null])
 })
+
+test('signing in again before the sign-out is over: the new session stays, now and at the next start', async ({ page }) => {
+  let release: () => void = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  const fresh = (): string => JSON.stringify(token(Math.floor(Date.now() / 1000) + 7200))
+  await openWithRenewal(page, async (route) => {
+    // The renewal is slow; the password is answered at once.
+    if (route.request().url().includes('grant_type=refresh_token')) await held
+    await route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: fresh() })
+  })
+  await menu(page, '.btn-signout')
+  await page.locator('.auth-card input[type=email]').fill('someone@example.com')
+  await page.locator('.auth-card input[type=password]').fill('a password')
+  await page.locator('.auth-card button[type=submit]').click()
+  release()
+  await expect(page.locator('.fab')).toBeVisible()
+  expect(await stored(page, 'bettracker:signing-out')).toBeNull()
+  await page.reload()
+  await expect(page.locator('.fab')).toBeVisible()
+  await expect(page.locator('.auth-card')).toHaveCount(0)
+})

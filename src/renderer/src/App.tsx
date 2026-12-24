@@ -228,10 +228,11 @@ export default function App() {
   // open: the Undo of a delete is the only way back. It waits for the offer to end.
   const toastRef = useRef<ToastMsg | null>(null)
   toastRef.current = toast?.msg ?? null
-  const waitingToast = useRef<ToastMsg | null>(null)
+  // By then it may no longer be true (`still`): a draft saved since is not "not saved yet".
+  const waitingToast = useRef<{ msg: ToastMsg; still: () => boolean } | null>(null)
   const sayAfter = useCallback(
-    (msg: ToastMsg): void => {
-      if (toastRef.current?.action) waitingToast.current = msg
+    (msg: ToastMsg, still: () => boolean = () => true): void => {
+      if (toastRef.current?.action) waitingToast.current = { msg, still }
       else setToast(msg)
     },
     [setToast]
@@ -239,8 +240,9 @@ export default function App() {
   // Stable, so a render of App doesn't restart the toast's timer (Toast.tsx):
   // it unmounts on time, just after its fade (index.css) ends.
   const clearToast = useCallback((): void => {
-    setToast(waitingToast.current)
+    const next = waitingToast.current
     waitingToast.current = null
+    setToast(next?.still() ? next.msg : null)
   }, [setToast])
 
   // An error in the user's words where the app knows it: storage that
@@ -559,9 +561,12 @@ export default function App() {
   // From a form: a refused bet throws, and the form says why with
   // everything typed still in it (see refusalText). Accepted, the toast says
   // so (or that it is only in this window).
+  // Bets saved from a form since the app opened: a "what you typed is kept" still waiting its turn is out of date then.
+  const betsLogged = useRef(0)
   const handleAdd = useCallback(
     async (input: BetInput): Promise<void> => {
       const saved = await sync.addBet(input)
+      betsLogged.current++
       done(saved, savedNote(t(input.status === 'pending' ? 'toast.loggedPending' : 'toast.added'), input.date))
     },
     [sync, savedNote, done, t]
@@ -570,6 +575,7 @@ export default function App() {
   const handleUpdate = useCallback(
     async (id: string, input: BetInput): Promise<void> => {
       const saved = await sync.updateBet(id, input)
+      betsLogged.current++
       done(saved, savedNote(t('toast.updated'), input.date))
     },
     [sync, savedNote, done, t]
@@ -1038,11 +1044,11 @@ export default function App() {
     return () => window.removeEventListener('storage', onStorage)
   }, [activeUserId, refreshBatches])
 
-  // The expenses, cards and budgets here, for a restore to compare the backup's with: once all three have loaded and
-  // their tables are known to be there.
+  // The expenses, cards and budgets here, for a restore to compare the backup's with: once all three have loaded (from
+  // this device's copy too, so it works offline), unless their tables are known to be missing.
   const expensesHere = useMemo<ExpensesHere | null>(
-    () => (expenses.loaded && cards.loaded && budgets.loaded && has008 ? { expenses: expenses.rows, cards: cards.rows, budgets: budgets.rows, repeats: has010 } : null),
-    [expenses.loaded, expenses.rows, cards.loaded, cards.rows, budgets.loaded, budgets.rows, has008, has010]
+    () => (expenses.loaded && cards.loaded && budgets.loaded && !needs008 ? { expenses: expenses.rows, cards: cards.rows, budgets: budgets.rows, repeats: has010 } : null),
+    [expenses.loaded, expenses.rows, cards.loaded, cards.rows, budgets.loaded, budgets.rows, needs008, has010]
   )
   const expensesHereRef = useRef(expensesHere)
   expensesHereRef.current = expensesHere
@@ -1113,9 +1119,9 @@ export default function App() {
   const rowHooksRef = useRef({ expenses, cards, budgets })
   rowHooksRef.current = { expenses, cards, budgets }
   /** Queue a restore's cards, expenses and budgets, all under one stamp. Resolves with whether storage holds them. */
-  const putExpenses = useCallback(async (x: Pick<ExpensesPlan, 'expenses' | 'cards' | 'budgets'>, stamp: string): Promise<boolean> => {
+  const putExpenses = useCallback(async (x: Pick<ExpensesPlan, 'expenses' | 'cards' | 'budgets'>, stamp: string, batch: string): Promise<boolean> => {
     const rows = rowHooksRef.current
-    const saved = [await rows.cards.restoreMany(x.cards, stamp), await rows.expenses.restoreMany(x.expenses, stamp), await rows.budgets.restoreMany(x.budgets, stamp)]
+    const saved = [await rows.cards.restoreMany(x.cards, stamp, batch), await rows.expenses.restoreMany(x.expenses, stamp, batch), await rows.budgets.restoreMany(x.budgets, stamp, batch)]
     return saved.every(Boolean)
   }, [])
 
@@ -1146,7 +1152,7 @@ export default function App() {
         bets: first.ids.length > 0,
         moves: (first.moveIds ?? []).length > 0,
         settings: Object.keys(first.restore?.settings?.after ?? {}).length > 0,
-        expenses: first.restore?.expenses !== undefined
+        expenses: [...(first.restore?.expenses?.expenses ?? []), ...(first.restore?.expenses?.cards ?? []), ...(first.restore?.expenses?.budgets ?? [])].length > 0
       }
       if ((touches.bets && betsRef.current === null) || (touches.moves && !movesHookRef.current.loaded) || (touches.settings && !settingsLoadedRef.current) || (touches.expenses && !expensesHereRef.current)) {
         setToast({ kind: 'ok', text: t('undo.notLoaded') })
@@ -1214,6 +1220,23 @@ export default function App() {
         const d = (decided ??= decide(entry))
         return d.undo && !entry.undone ? { ...entry, undone: true, undo: d.undo } : entry
       }
+      // Its expenses, cards and budgets first: those that still carry its stamp, here and on the server. They have no
+      // step of their own to resume, so a window closed in between leaves the Undo still on offer, never half done.
+      const x = first.restore?.expenses
+      const { gone, changed } = undoExpenses(x, expensesHereRef.current)
+      const goneExpenses = [...gone.expenses, ...gone.cards, ...gone.budgets]
+      let savedExpenses = true
+      if (x && goneExpenses.length > 0 && preparedParts(first).length === 0) {
+        const rows = rowHooksRef.current
+        const undo = { stamp: x.stamp, batch: first.id }
+        savedExpenses = (
+          await Promise.all([
+            rows.expenses.removeMany(gone.expenses.map((r) => r.id), undo),
+            rows.cards.removeMany(gone.cards.map((r) => r.id), undo),
+            rows.budgets.removeMany(gone.budgets.map((r) => r.id), undo)
+          ])
+        ).every(Boolean)
+      }
       const ports = portsFor(uid)
       const after = await continueOperation(ports, first.id, plan)
       const d = decided as Plan | null
@@ -1222,23 +1245,10 @@ export default function App() {
         return null
       }
       const { bets: goneBets, moves: goneMoves } = d
-      // Its expenses, cards and budgets: those that still carry its stamp, here and on the server.
-      const x = after.restore?.expenses
-      const { gone, changed } = undoExpenses(x, expensesHereRef.current)
-      const goneExpenses = [...gone.expenses, ...gone.cards, ...gone.budgets]
       const changedHere = d.changedHere + changed
-      const rows = rowHooksRef.current
-      const savedExpenses =
-        !x ||
-        (
-          await Promise.all([
-            rows.expenses.removeMany(gone.expenses.map((r) => r.id), x.stamp),
-            rows.cards.removeMany(gone.cards.map((r) => r.id), x.stamp),
-            rows.budgets.removeMany(gone.budgets.map((r) => r.id), x.stamp)
-          ])
-        ).every(Boolean)
       // Its adds the server refused would, sent again, put back what it took out.
-      await Promise.all([syncRef.current.discardBatchRefused(first.id), movesHookRef.current.discardBatchRefused(first.id)])
+      const rowHooks = rowHooksRef.current
+      await Promise.all([syncRef.current, movesHookRef.current, rowHooks.expenses, rowHooks.cards, rowHooks.budgets].map((q) => q.discardBatchRefused(first.id)))
       // The settings as queued (a change of the user's own still pending keeps one: see queuePart).
       const us = after.undo.settings
       const keptNow = [...(us?.kept ?? []), ...(us?.rejected ?? [])]
@@ -1293,7 +1303,7 @@ export default function App() {
           setToast({ kind: 'ok', text: t('undo.already') })
           return null
         }
-        const savedAgain = goneExpenses.length === 0 || (await putExpenses(gone, stamp))
+        const savedAgain = goneExpenses.length === 0 || (await putExpenses(gone, stamp, first.id))
         return savedAgain && back?.parts?.bets?.phase !== 'held' && back?.parts?.moves?.phase !== 'held' && back?.restore?.settings?.phase !== 'held'
       })
       // It said what happened itself (with the offer to put it back): the
@@ -1411,7 +1421,7 @@ export default function App() {
       }
       // Written down first, so the Undo knows them; a window closed in between leaves some out, the result says so,
       // and the same file adds them.
-      if (x && entry.restore?.expenses && extra.length > 0) await putExpenses(x, entry.restore.expenses.stamp)
+      if (x && entry.restore?.expenses && extra.length > 0) await putExpenses(x, entry.restore.expenses.stamp, entry.id)
       return { kind: 'done', batch: entry.id }
     },
     [activeUserId, portsFor, has008, putExpenses]
@@ -1765,7 +1775,8 @@ export default function App() {
             onDelete={handleDelete}
             onClose={(kept) => {
               setDay(null)
-              if (kept) sayAfter({ kind: 'ok', text: t('draft.kept') })
+              const at = betsLogged.current
+              if (kept) sayAfter({ kind: 'ok', text: t('draft.kept') }, () => betsLogged.current === at)
             }}
           />
         )}
@@ -1796,7 +1807,8 @@ export default function App() {
                     savedAt: new Date().toISOString(),
                     date: day,
                     editingId: null,
-                    amount: profit ?? kept?.amount ?? '',
+                    // A result kept there was for its own stake and odds.
+                    amount: profit ?? (kept && kept.stake === stake && kept.odds === odds ? kept.amount : ''),
                     stake,
                     odds,
                     sport,
@@ -1812,7 +1824,7 @@ export default function App() {
             }}
             onClose={(saved) => {
               setQuickOpen(false)
-              if (!saved && quickDraft.current) sayAfter({ kind: 'ok', text: t('draft.kept') })
+              if (!saved && quickDraft.current) sayAfter({ kind: 'ok', text: t('draft.kept') }, () => quickDraft.current !== null)
             }}
             userId={activeUserId}
             startKind={quickAs}

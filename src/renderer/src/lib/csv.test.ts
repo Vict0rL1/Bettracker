@@ -208,6 +208,8 @@ describe('parseBetsCsv', () => {
     expect(money('1.234', '12.5')).toEqual([1.234, 12.5])
     expect(money('1.234', '12,5')).toEqual([1234, 12.5])
     expect(money('1.234.567,8', '-1.234')).toEqual([1234567.8, -1234])
+    // In such a file a comma is always a decimal one, also before three digits (a profit worked out by the sheet).
+    expect(money('22,725', '25,00')).toEqual([22.725, 25])
     // An amount no one writes that way is reported.
     const { rows, rejected } = parseBetsCsv('date,amount\n2026-04-01,"1,2345"\n2026-04-01,"1,23,4"\n2026-04-01,"1.2.3"\n2026-04-01,"."\n2026-04-01,"12,"\n')
     expect(rows).toEqual([])
@@ -218,6 +220,8 @@ describe('parseBetsCsv', () => {
     const latin = Uint8Array.from('Fútbol, 5 €', (c) => (c === '€' ? 0x80 : c.charCodeAt(0)))
     expect(decodeText(latin.buffer)).toBe('Fútbol, 5 €')
     expect(decodeText(new TextEncoder().encode('Fútbol 🏀').buffer as ArrayBuffer)).toBe('Fútbol 🏀')
+    // One bad byte in a file that says it is UTF-8 is a bad character, not another encoding.
+    expect(decodeText(Uint8Array.from([0xef, 0xbb, 0xbf, 0x64, 0x61, 0x74, 0x65, 0xff]).buffer)).toBe('date\ufffd')
   })
 
   it('names the line of the file, past blank lines and notes of several lines', () => {

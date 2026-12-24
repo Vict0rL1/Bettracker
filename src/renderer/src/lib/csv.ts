@@ -67,7 +67,9 @@ export function decodeText(bytes: ArrayBuffer): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch {
-    return new TextDecoder('windows-1252').decode(bytes)
+    // It says it is UTF-8 (its first three bytes): a bad character in it is one, not another encoding.
+    const [a, b, c] = new Uint8Array(bytes.slice(0, 3))
+    return new TextDecoder(a === 0xef && b === 0xbb && c === 0xbf ? 'utf-8' : 'windows-1252').decode(bytes)
   }
 }
 
@@ -243,9 +245,9 @@ const STATUS_WORDS: Record<string, BetStatus> = {
  * negatives, or plain "-45". With both marks the last one is the decimal; a
  * comma alone is a decimal before one or two digits and groups thousands
  * before exactly three. Anything else is no amount: the line is reported,
- * never read as a hundred times more. A point before three digits ("1.234")
- * is a decimal unless `decimalComma`: the file writes its decimals with a
- * comma, so that point can only group thousands.
+ * never read as a hundred times more. `decimalComma`: the file writes its
+ * decimals with a comma, so a point before three digits ("1.234") can only
+ * group thousands, and a comma before three ("22,725") is a decimal one.
  */
 function parseMoney(raw: string, decimalComma = false): number | null {
   const cleaned = raw.trim().replace(/[$€£\s]/g, '').replace(/[\u2212\u2013]/g, '-')
@@ -254,6 +256,7 @@ function parseMoney(raw: string, decimalComma = false): number | null {
   const [, sign, body] = /^([+-]?)(.*)$/.exec(negated ? cleaned.slice(1, -1) : cleaned) as RegExpExecArray
   let plain: string
   if (/^\d*\.?\d*$/.test(body)) plain = decimalComma && /^\d{1,3}\.\d{3}$/.test(body) ? body.replace('.', '') : body
+  else if (decimalComma && /^\d+,\d+$/.test(body)) plain = body.replace(',', '.')
   else if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(body)) plain = body.replace(/,/g, '')
   else if (/^\d{1,3}(\.\d{3})+(,\d*)?$/.test(body)) plain = body.replace(/\./g, '').replace(',', '.')
   else if (DECIMAL_COMMA.test(body)) plain = body.replace(',', '.')

@@ -359,6 +359,16 @@ describe('restore result: what is known, never more', () => {
     expect(st.actions).toContain('check')
   })
 
+  it('a restore’s expenses: waiting while they are, and one that is not here is never called finished', () => {
+    const only = { ...entry, ids: [], moveIds: [], restore: { ...entry.restore!, settings: undefined, expenses: { stamp: S, expenses: ['x', 'y'], cards: ['c'], budgets: [], skipped: 0 } } }
+    const here = (expenses: number, waiting: number) => live({ expenses: { expenses, cards: 1, budgets: 0, waiting } })
+    expect(batchStatus(only, here(2, 3))).toMatchObject({ complete: false, notAdded: 0 })
+    expect(batchStatus(only, here(2, 0))).toMatchObject({ complete: true, notAdded: 0, nothingToUndo: false })
+    expect(batchStatus(only, here(1, 0))).toMatchObject({ complete: true, notAdded: 1, addedAny: true })
+    // Undone, they are gone on purpose.
+    expect(batchStatus({ ...only, undone: true, undo: { at: S, stamp: S, bets: [], moves: [], changedHere: 0, goneHere: 0, removed: [], kept: [] } }, here(0, 0)).notAdded).toBe(0)
+  })
+
   it('once the server answered: what it made is added, what it already had was there', () => {
     const st = batchStatus({ ...entry, made: ['a', 'b'], present: ['c'], madeMoves: ['m'], restore: { ...entry.restore!, settings: { ...entry.restore!.settings!, confirmed: ['oddsFormat'] } } }, live())
     expect(st.bets).toMatchObject({ state: 'done', made: 2, present: 1 })

@@ -384,7 +384,7 @@ export default function DataDialog(props: Props) {
   )
 
   const batchState = (b: ImportBatch, st: BatchStatus): string => {
-    const states = b.undone ? [st.undo?.state ?? 'done'] : [st.bets.state, st.moves.state, st.settings.state]
+    const states = b.undone ? [st.undo?.state ?? 'done'] : [st.bets.state, st.moves.state, st.settings.state, ...(st.expenses.waiting > 0 ? ['waiting'] : [])]
     const going = importing.get(b.id)
     if (!b.undone && going && b.kind !== 'restore' && going.done > 0) return t('data.batchGoing', { done: going.done, total: going.total })
     if (states.some((x) => x === 'failed' || x === 'refused' || x === 'unknown' || x === 'held')) return t('data.batchIncomplete')
@@ -985,7 +985,7 @@ function RestoreResult({
               {show([
                 st.expenses.planned === 0 ? t('result.none') : hereNow > 0 ? t('result.expensesAdded', { items: expenseCounts(st.expenses.here, tn) }) : '',
                 st.expenses.waiting > 0 ? t('result.expensesWaiting', { n: st.expenses.waiting }) : '',
-                st.expenses.planned > hereNow ? t('result.expensesGone', { n: st.expenses.planned - hereNow }) : '',
+                st.expenses.gone > 0 ? t('result.expensesGone', { n: st.expenses.gone }) : '',
                 st.skipped.expenses > 0 ? t('result.skipped', { n: st.skipped.expenses }) : ''
               ])}
             </dd>

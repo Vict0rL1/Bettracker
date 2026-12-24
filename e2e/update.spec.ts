@@ -167,6 +167,35 @@ test('updated while in use: a sheet being typed in stays; coming back to the app
   }
 })
 
+test('a bet that storage refused is in this window only: a new version waits for it', async ({ page }) => {
+  const s = await site()
+  try {
+    await openInstalled(page, s.url)
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+      }
+    })
+    await page.locator('.fab').click()
+    await page.locator('.quick-row').first().locator('input').first().fill('55')
+    await page.locator('.quick-modal .seg-btn.loss').click()
+    await expect(page.locator('.unsaved-notice')).toBeVisible()
+    await expect(page.locator('.toast')).toHaveCount(0, { timeout: 12_000 })
+    s.deploy()
+    await update(page)
+    await comeBack()
+    await page.waitForTimeout(500)
+    expect(await version(page)).toBeNull()
+    await expect(page.locator('.history-card tbody tr')).toHaveCount(SEED.length + 1)
+  } finally {
+    s.close()
+  }
+
+  async function comeBack(): Promise<void> {
+    await page.evaluate(() => void document.dispatchEvent(new Event('visibilitychange')))
+  }
+})
+
 test('the expense sheet’s file gone: the page reloads into the new version with the sheet open', async ({ page }) => {
   const s = await site()
   try {

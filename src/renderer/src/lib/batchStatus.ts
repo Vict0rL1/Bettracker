@@ -105,8 +105,8 @@ export interface BatchStatus {
   bets: PartStatus
   moves: PartStatus
   settings: SettingsStatus
-  /** A restore's expenses, cards and budgets (see RestoreLog.expenses): how many it added, and what is here of them now. */
-  expenses: { planned: number; here: { expenses: number; cards: number; budgets: number }; waiting: number }
+  /** A restore's expenses, cards and budgets (see RestoreLog.expenses): how many it added, what is here of them now, and how many are not. */
+  expenses: { planned: number; here: { expenses: number; cards: number; budgets: number }; waiting: number; gone: number }
   /** Left out by the plan: here already, or possible duplicates the user skipped. */
   skipped: { bets: number; moves: number; duplicates: number; expenses: number }
   /** Every part has its answers, and nothing failed or was refused. */
@@ -276,7 +276,14 @@ export function batchStatus(b: ImportBatch, live: BatchLive): BatchStatus {
   )
   const x = b.restore?.expenses
   const here = live.expenses ?? { expenses: 0, cards: 0, budgets: 0, waiting: 0 }
-  const extra = { planned: x ? x.expenses.length + x.cards.length + x.budgets.length : 0, here, waiting: undone ? 0 : here.waiting }
+  const extra = {
+    planned: x ? x.expenses.length + x.cards.length + x.budgets.length : 0,
+    here,
+    waiting: undone ? 0 : here.waiting,
+    // Never arrived (refused, or the window closed first), or deleted since. Not the budgets: one gives way to another
+    // for the same thing, under its own id, and then nothing is missing.
+    gone: x && !undone ? Math.max(0, x.expenses.length + x.cards.length - here.expenses - here.cards) : 0
+  }
   const states = [bets.state, moves.state, settingsPart.state, ...(extra.waiting > 0 ? (['waiting'] as const) : [])]
   const complete = states.every((x) => x === 'none' || x === 'done')
   const undo = undoStatus(b, live)
@@ -299,7 +306,7 @@ export function batchStatus(b: ImportBatch, live: BatchLive): BatchStatus {
   )
     actions.push('retrySettings')
   const there = bets.made + bets.present + moves.made + moves.present + settingsPart.confirmed.length
-  const notThere = bets.missing + moves.missing + (bets.rejectedOpen ? 0 : bets.rejected) + (moves.rejectedOpen ? 0 : moves.rejected) + settingsPart.missing.length
+  const notThere = extra.gone + bets.missing + moves.missing + (bets.rejectedOpen ? 0 : bets.rejected) + (moves.rejectedOpen ? 0 : moves.rejected) + settingsPart.missing.length
   return {
     bets,
     moves,
@@ -310,7 +317,7 @@ export function batchStatus(b: ImportBatch, live: BatchLive): BatchStatus {
     skippedLater: complete && (bets.absent + moves.absent > 0 || settingsPart.kept.length > 0),
     notAdded: undone ? 0 : notThere,
     untracked: bets.untracked + moves.untracked,
-    addedAny: there + extra.planned > 0,
+    addedAny: there + here.expenses + here.cards + here.budgets > 0,
     nothingToUndo: !undone && complete && extra.planned === 0 && bets.untracked + moves.untracked === 0 && there === 0 && notThere > 0,
     actions,
     ...(undo ? { undo } : {})

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { boot, card, expense, menu, reload, USER, type BootOptions } from './harness'
 
 /**
@@ -47,6 +47,24 @@ type Row = Record<string, unknown> & { id: string }
 const server = (page: Page, table: 'expenses' | 'expense-cards' | 'expense-budgets'): Promise<Row[]> => page.evaluate((t) => JSON.parse(localStorage.getItem(`e2e:${t}`) ?? '[]') as Row[], table)
 const serverIds = async (page: Page, table: 'expenses' | 'expense-cards' | 'expense-budgets'): Promise<string[]> => (await server(page, table)).map((r) => r.id).sort()
 const synced = (page: Page) => expect(page.locator('.sync-badge')).toHaveText('Synced')
+
+/** Another window holds a queue until it is closed. */
+async function holdQueue(context: BrowserContext, name: string): Promise<Page> {
+  const holder = await context.newPage()
+  await holder.goto('/')
+  await holder.waitForSelector('.history-card')
+  await holder.evaluate(
+    (n) =>
+      new Promise<void>((acquired) => {
+        void navigator.locks.request(n, () => {
+          acquired()
+          return new Promise<void>(() => {})
+        })
+      }),
+    `bettracker:queue:${name}:${USER.id}`
+  )
+  return holder
+}
 
 async function pick(page: Page, file: Record<string, unknown> = FILE) {
   await menu(page, '.data-btn')
@@ -134,19 +152,7 @@ test('a row the server has and this device does not know of yet stays as it is t
 test('closed before they were queued: the history says they are not here, and the same file adds them', async ({ page, context }) => {
   await boot(page, HERE)
   await synced(page)
-  const holder = await context.newPage()
-  await holder.goto('/')
-  await holder.waitForSelector('.history-card')
-  await holder.evaluate(
-    (n) =>
-      new Promise<void>((acquired) => {
-        void navigator.locks.request(n, () => {
-          acquired()
-          return new Promise<void>((r) => ((window as unknown as { release: () => void }).release = r))
-        })
-      }),
-    `bettracker:queue:expense-cards:${USER.id}`
-  )
+  const holder = await holdQueue(context, 'expense-cards')
   const dialog = await pick(page)
   await dialog.locator('.restore-go').click()
   await expect.poll(() => page.evaluate((u) => (JSON.parse(localStorage.getItem(`bettracker:imports:${u}`) ?? '[]') as unknown[]).length, USER.id)).toBe(1)
@@ -154,7 +160,7 @@ test('closed before they were queued: the history says they are not here, and th
   await holder.close()
   await menu(page, '.data-btn')
   await page.locator('.data-batch').first().locator('.data-details').click()
-  await expect(page.locator('.result-expenses')).toContainText('No longer here: 4.')
+  await expect(page.locator('.result-expenses')).toContainText('No longer here: 3.')
   await page.locator('.result-done').click()
   await page.keyboard.press('Escape')
   const again = await pick(page)
@@ -203,4 +209,53 @@ test('Spanish: the review and the result say it in Spanish, and fit a 320px scre
   await dialog.locator('.restore-go').click()
   await expect(dialog.locator('.result-expenses')).toContainText('Añadidos aquí: 2 gastos, 1 tarjeta, 1 presupuesto.')
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+})
+
+test('an Undo cut before it could queue anything is still on offer, never done by half', async ({ page, context }) => {
+  await boot(page, HERE)
+  await synced(page)
+  const dialog = await pick(page)
+  await dialog.locator('.restore-go').click()
+  await expect(dialog.locator('.result-overall')).toHaveText('Finished: everything is on the server.')
+  const holder = await holdQueue(context, 'expenses')
+  await dialog.locator('.result-undo-go').click()
+  await page.waitForTimeout(300)
+  await reload(page)
+  await holder.close()
+  await menu(page, '.data-btn')
+  const batch = page.locator('.data-batch').first()
+  await expect(batch).not.toContainText('undone')
+  await batch.locator('.data-undo').click()
+  await expect.poll(() => serverIds(page, 'expenses')).toEqual([id(12)])
+  await expect.poll(() => serverIds(page, 'expense-cards')).toEqual([VISA])
+})
+
+test('offline, after a reload: restored and undone from this device’s own copy, and the history never calls it done', async ({ page }) => {
+  await boot(page, { ...HERE, backend: 'none' })
+  await reload(page)
+  // No series in it: whether migration 010 has run can't be asked offline.
+  const dialog = await pick(page, { ...FILE, expenses: [spent(10), spent(11)] })
+  await dialog.locator('.restore-go').click()
+  await expect(dialog.locator('.result-expenses')).toContainText('Waiting to sync: 4.')
+  await dialog.locator('.result-done').click()
+  const batch = page.locator('.data-batch').first()
+  await expect(batch.locator('.data-batch-state')).toHaveText('saved on this device, waiting to sync')
+  await reload(page)
+  await menu(page, '.data-btn')
+  await batch.locator('.data-undo').click()
+  await expect(page.locator('.toast')).toContainText('Undo: removed 2 expenses, 1 card, 1 budget')
+})
+
+test('an expense the server refuses: not called finished, and once undone it is not left to send again', async ({ page }) => {
+  await boot(page, HERE)
+  await synced(page)
+  await page.evaluate(() => localStorage.setItem('e2e:fail', JSON.stringify({ status: 400, message: 'violates check constraint', code: '23514', times: 1 })))
+  const dialog = await pick(page, { ...FILE, expenseCards: [], expenseBudgets: [], expenses: [spent(10)] })
+  await dialog.locator('.restore-go').click()
+  await expect(dialog.locator('.result-expenses')).toContainText('No longer here: 1.')
+  await expect(dialog.locator('.result-overall')).toHaveText('Finished, but none of it is on the server (see above).')
+  await dialog.locator('.result-done').click()
+  await page.locator('.data-batch').first().locator('.data-undo').click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.refused-notice')).toHaveCount(0)
 })

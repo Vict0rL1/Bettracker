@@ -253,12 +253,20 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
       await onAdd(input)
       after?.()
       // What was typed on the other side is another bet: it stays a draft.
+      // The side just saved starts again as a new sheet would: from this bet's tags, and this site's balance now.
       const b = blankRef.current
       const left: QuickDraft =
         kind === 'casino'
-          ? { ...current, date: b.date, casino: b.casino, balance: b.balance }
-          : { ...current, date: b.date, stake: b.stake, odds: b.odds, sport: b.sport, book: b.book, betType: b.betType, profit: b.profit }
-      onDraft(sameDraft(left, b) ? null : left)
+          ? {
+              ...current,
+              kind: 'sports',
+              date: b.date,
+              casino: { ...blankCasino, game: canonicalGame(game), site },
+              balance: { before: balanceText(remembered(site)), now: '' }
+            }
+          : { ...current, kind: 'casino', date: b.date, stake: settings.defaultStake === null ? stakeStr : b.stake, odds: '', profit: '' }
+      const other = kind === 'casino' ? { ...left, casino: b.casino, balance: b.balance } : { ...left, stake: b.stake, sport: b.sport, book: b.book, betType: b.betType }
+      onDraft(sameDraft(other, b) ? null : left)
       onClose(true)
     } catch (err) {
       setRefusal(refusalText(err, t))

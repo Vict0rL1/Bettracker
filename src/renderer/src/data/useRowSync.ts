@@ -55,12 +55,14 @@ export interface RowSync<T, I> {
   addMany: (inputs: readonly I[]) => Promise<{ saved: boolean; ids: string[] }>
   update: (id: string, input: I) => Promise<boolean>
   remove: (id: string) => Promise<boolean>
-  /** `ifStamp`: a restore's Undo. Only the rows that still carry the stamp it wrote go, here and on the server (see PendingOp). */
-  removeMany: (ids: readonly string[], ifStamp?: string) => Promise<boolean>
+  /** `undo`: a restore's. Only the rows that still carry the stamp it wrote go, here and on the server (see PendingOp). */
+  removeMany: (ids: readonly string[], undo?: { stamp: string; batch: string }) => Promise<boolean>
   /** Undo of a delete: an add with the same id stamped just after it (readdStamp), keeping its createdAt (see restoreOp). */
   restore: (row: T) => Promise<boolean>
   /** A backup's rows, added with the ids they have, all under `stamp`: every one checked first, one queue write. */
-  restoreMany: (rows: readonly T[], stamp: string) => Promise<boolean>
+  restoreMany: (rows: readonly T[], stamp: string, batch: string) => Promise<boolean>
+  /** A restore undone: the ones of its rows the server refused are not to be sent again. */
+  discardBatchRefused: (batch: string) => Promise<void>
   /** The rows with a change still waiting to be sent. */
   queuedIds: ReadonlySet<string>
   retryRefused: () => Promise<boolean>
@@ -164,7 +166,7 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
     newId
   })
   // Each of these keeps its identity from render to render (the queue object itself does not).
-  const { outbox, outboxRef, enqueue, drain, discardRefused, refusalBlocked } = queue
+  const { outbox, outboxRef, enqueue, drain, discardRefused, discardBatchRefused, refusalBlocked } = queue
   const refusalBlockedRef = useRef(refusalBlocked)
   refusalBlockedRef.current = refusalBlocked
   const retryQueued = queue.retryRefused
@@ -507,7 +509,8 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
   const remove = useCallback((id: string): Promise<boolean> => mutate({ opId: newId(), kind: 'delete', id }), [mutate])
 
   const removeMany = useCallback(
-    (ids: readonly string[], ifStamp?: string): Promise<boolean> => mutateMany(ids.map((id) => ({ opId: newId(), kind: 'delete', id, ...(ifStamp ? { ifStamp } : {}) }))),
+    (ids: readonly string[], undo?: { stamp: string; batch: string }): Promise<boolean> =>
+      mutateMany(ids.map((id) => ({ opId: newId(), kind: 'delete', id, ...(undo ? { ifStamp: undo.stamp, batch: undo.batch } : {}) }))),
     [mutateMany]
   )
 
@@ -515,7 +518,8 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
   const restore = useCallback(async (row: T): Promise<boolean> => mutate(restoreOp(spec, row, newId)), [spec, mutate])
 
   const restoreMany = useCallback(
-    async (list: readonly T[], stamp: string): Promise<boolean> => mutateMany(list.map((row) => ({ ...restoreOp(spec, row, newId, undefined, stamp), keep: true as const }))),
+    async (list: readonly T[], stamp: string, batch: string): Promise<boolean> =>
+      mutateMany(list.map((row) => ({ ...restoreOp(spec, row, newId, undefined, stamp), keep: true as const, batch }))),
     [spec, mutateMany]
   )
 
@@ -560,6 +564,7 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
     restore,
     restoreMany,
     queuedIds,
+    discardBatchRefused,
     retryRefused,
     discardRefused,
     saveAgain,

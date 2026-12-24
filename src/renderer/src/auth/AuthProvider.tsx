@@ -41,7 +41,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [lastUser, setLastUser] = useState<OfflineUser | null>(loadLastUser)
   const [recovering, setRecovering] = useState(openedForRecovery)
   // From the tap on Sign out until Supabase has done it.
-  const signingOut = useRef(false)
+  const signingOut = useRef<Promise<void> | null>(null)
+  const sessionRef = useRef(session)
+  sessionRef.current = session
 
   useEffect(() => {
     let active = true
@@ -65,6 +67,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => active && setLoading(false))
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, next) => {
+      // Another window signed out while this one was renewing the session: the account is not opened again.
+      if (event === 'TOKEN_REFRESHED' && sessionRef.current === null && loadLastUser() === null) return
       if (event === 'PASSWORD_RECOVERY') setRecovering(true)
       take(next)
     })
@@ -113,6 +117,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('visibilitychange', manage)
   }, [])
 
+  /** A sign-in waits for the sign-out before it: Supabase would otherwise end the new session with the old one. */
+  const afterSignOut = async (): Promise<void> => {
+    await signingOut.current
+    try {
+      // Also one that another window, closed too soon, never finished.
+      localStorage.removeItem(SIGNING_OUT_KEY)
+    } catch {
+      // storage unavailable: nothing was noted either
+    }
+  }
+
   const value = useMemo<AuthState>(
     () => ({
       session,
@@ -121,10 +136,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       userId: session?.user?.id ?? null,
       offlineUser: session ? null : lastUser,
       async signIn(email, password) {
+        await afterSignOut()
         const { error } = await supabase.auth.signInWithPassword({ email, password })
         if (error) throw authFailure(error)
       },
       async signUp(email, password) {
+        await afterSignOut()
         // The confirmation email links back to this address when the project
         // allows it (Authentication → URL Configuration → Redirect URLs);
         // otherwise Supabase uses its Site URL. Not from a desktop file:// page.
@@ -138,7 +155,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Signing out removes this device's copy of the data (cache + queued
         // changes) — anything already synced stays safe in the cloud.
         const uid = session?.user?.id ?? lastUser?.id
-        signingOut.current = true
         try {
           localStorage.setItem(SIGNING_OUT_KEY, '1')
         } catch {
@@ -154,19 +170,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLastUser(null)
         setRecovering(false)
         setSession(null)
-        try {
-          await supabase.auth.signOut()
-        } catch {
-          // Offline sign-out: the server call failed, clear locally anyway.
-        } finally {
-          signingOut.current = false
-        }
-        try {
-          localStorage.removeItem(AUTH_STORAGE_KEY)
-          localStorage.removeItem(SIGNING_OUT_KEY)
-        } catch {
-          // storage unavailable — nothing more to clear
-        }
+        signingOut.current = (async () => {
+          try {
+            await supabase.auth.signOut()
+          } catch {
+            // Offline sign-out: the server call failed, clear locally anyway.
+          }
+          try {
+            // Not a session another window has opened since (it took the note away, see afterSignOut).
+            if (localStorage.getItem(SIGNING_OUT_KEY)) localStorage.removeItem(AUTH_STORAGE_KEY)
+            localStorage.removeItem(SIGNING_OUT_KEY)
+          } catch {
+            // storage unavailable — nothing more to clear
+          }
+          signingOut.current = null
+        })()
+        await signingOut.current
       },
       recovering,
       async resetPassword(email) {
