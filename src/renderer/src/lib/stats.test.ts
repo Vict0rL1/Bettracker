@@ -427,6 +427,12 @@ describe('breakdown', () => {
     expect(rows[1].pending).toBe(1)
   })
 
+  it('counts the voids apart, so the record adds up to the bets', () => {
+    const [row] = breakdown([bet({ amount: 10, sport: 'NBA' }), bet({ amount: 0, sport: 'NBA' }), bet({ status: 'void', amount: 0, sport: 'NBA' })], 'sport')
+    expect([row.bets, row.wl, row.voids]).toEqual([3, { wins: 1, losses: 0, pushes: 1 }, 1])
+    expect(row.wl.wins + row.wl.losses + row.wl.pushes + row.voids).toBe(row.bets)
+  })
+
   it('leaves untagged bets out entirely', () => {
     expect(breakdown(bets, 'sport').reduce((n, r) => n + r.bets + r.pending, 0)).toBe(4)
   })

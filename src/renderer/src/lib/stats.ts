@@ -399,6 +399,8 @@ export interface BreakdownRow {
   pending: number
   profit: number
   wl: WinLoss
+  /** Voided bets among `bets`: neither won, lost nor pushed. */
+  voids: number
   /** ROI for this slice, or null when none of its bets qualifies. */
   roi: number | null
   staked: number
@@ -472,6 +474,7 @@ export function breakdown(bets: readonly Bet[], grouping: Grouping): BreakdownRo
         pending,
         profit: total(list),
         wl: betWinLoss(list),
+        voids: list.filter((b) => b.status === 'void').length,
         roi: r ? r.pct : null,
         staked: r ? r.staked : 0,
         roiBets: r ? r.counted : 0,

@@ -635,7 +635,7 @@ export function enqueueOp<I = BetInput>(outbox: readonly PendingOp<I>[], op: Pen
 export function generationStart<I>(outbox: readonly PendingOp<I>[], id: string, stamp: string, batch?: string): number {
   for (let i = outbox.length - 1; i >= 0; i--) {
     const o = outbox[i]
-    if (o.kind === 'add' && o.id === id && o.queuedAt === stamp) return i
+    if (o.kind === 'add' && o.id === id && (o.queuedAt === stamp || insertStamp(o) === stamp)) return i
     if (o.kind === 'bulk-add' && o.queuedAt === stamp && (!batch || (o.batch ?? o.opId) === batch) && o.entries.some((e) => e.id === id)) return i
   }
   for (let i = outbox.length - 1; i >= 0; i--) {

@@ -106,7 +106,8 @@ import { downloadExpensesCsv } from './lib/expenseCsv'
 import { cardDeleteMode, type ExpenseDraft } from './lib/expenseForm'
 import type { PreparedImage } from './lib/scanImageDom'
 import { cardBudget, monthSpend } from './lib/spend'
-import { budgetId } from './lib/stableId'
+import { restoredExpenses, undoExpenses, type ExpensesHere, type ExpensesPlan } from './lib/restoreExpenses'
+import { budgetId, occurrenceId } from './lib/stableId'
 import { loadView, saveView, type AppView } from './lib/view'
 import { intentView, keepIntent, settleIntent, startIntent, type AddIntent } from './lib/intent'
 import { isCasinoBet, type QuickKind } from './lib/casino'
@@ -197,8 +198,9 @@ export default function App() {
   // occurrence of a repeating expense), what was typed, its repeat box, and the card added meanwhile. It comes back as
   // the same sheet: an edit stays an edit, an occurrence keeps its template.
   const resumeRef = useRef<{ sheet: ExpenseSheetState | RepeatSheetState; draft: ExpenseDraft; repeatBack: RepeatBox; addedCardId: string | null } | null>(null)
-  // The newest updatedAt seen per budget id, so a budget set again after it was cleared is stamped past its tombstone.
-  const budgetSeen = useRef(new Map<string, string>())
+  // The newest updatedAt seen per id that comes from the content (a budget, a month's occurrence of a repeating
+  // expense), so one added again after it was removed is stamped past its tombstone.
+  const stampSeen = useRef(new Map<string, string>())
   // The imports made on this device (see data/imports.ts), as last read.
   const [batches, setBatches] = useState<ImportBatch[]>([])
   // Each message is its own element (keyed by its seq): its entrance plays
@@ -673,7 +675,8 @@ export default function App() {
 
   const handleAddExpense = useCallback(
     async (input: ExpenseInput): Promise<void> => {
-      const { saved, id } = await expenses.add(input)
+      const stable = occurrenceId(input, expenses.rows)
+      const { saved, id } = await expenses.add(input, stable ? { id: stable, after: stampSeen.current.get(stable) } : undefined)
       // The card and category for next time, and the currency when it was paid in another one.
       if (activeUserId) saveExpenseLast(activeUserId, { cardId: input.cardId ?? null, category: toCategory(input.category), ...(input.originalCurrency ? { currency: input.originalCurrency } : {}) })
       done(saved, savedNote(t(input.amount < 0 ? 'toast.refundAdded' : 'toast.expenseAdded'), input.date), () => expenses.remove(id))
@@ -785,7 +788,7 @@ export default function App() {
         // Its budget goes with it, and comes back with an Undo.
         const budget = cardBudget(budgets.rows, card.id)
         if (budget) {
-          budgetSeen.current.set(budget.id, budget.updatedAt)
+          stampSeen.current.set(budget.id, budget.updatedAt)
           await budgets.remove(budget.id)
         }
         const undoBudget = budget ? () => budgets.restore(budget) : null
@@ -819,11 +822,11 @@ export default function App() {
 
   // The newest stamp seen of each budget: a budget cleared and set again is stamped after it (see useRowSync's `after`).
   useEffect(() => {
-    for (const b of budgets.rows) {
-      const seen = budgetSeen.current.get(b.id)
-      if (!seen || seen < b.updatedAt) budgetSeen.current.set(b.id, b.updatedAt)
+    for (const r of [...budgets.rows, ...expenses.rows.filter((e) => e.repeatOf !== null)]) {
+      const seen = stampSeen.current.get(r.id)
+      if (!seen || seen < r.updatedAt) stampSeen.current.set(r.id, r.updatedAt)
     }
-  }, [budgets.rows])
+  }, [budgets.rows, expenses.rows])
   // The expense being edited went away (deleted on another device): its sheet closes.
   const editGone = expenseSheet?.kind === 'edit' && expenses.loaded && !expenses.rows.some((e) => e.id === expenseSheet.id)
   useEffect(() => {
@@ -832,7 +835,7 @@ export default function App() {
   // Another account here: nothing of the last one's handover or stamps carries over.
   useEffect(() => {
     resumeRef.current = null
-    budgetSeen.current = new Map()
+    stampSeen.current = new Map()
   }, [activeUserId])
 
   /** A monthly budget set (a number) or cleared (null). Only once the budgets have loaded and 008 is proven. */
@@ -845,7 +848,7 @@ export default function App() {
         const row = budgets.rows.find((b) => b.scope === scope && b.target === target) ?? null
         if (limit === null) {
           if (!row) return
-          budgetSeen.current.set(row.id, row.updatedAt)
+          stampSeen.current.set(row.id, row.updatedAt)
           await budgets.remove(row.id)
           return
         }
@@ -855,7 +858,7 @@ export default function App() {
         if (row) await budgets.update(row.id, input)
         else {
           const id = budgetId(uid, scope, target)
-          await budgets.add(input, { id, after: budgetSeen.current.get(id) })
+          await budgets.add(input, { id, after: stampSeen.current.get(id) })
         }
       } catch (err) {
         showError(err)
@@ -963,9 +966,19 @@ export default function App() {
     return () => window.removeEventListener('storage', onStorage)
   }, [activeUserId, refreshBatches])
 
+  // The expenses, cards and budgets here, for a restore to compare the backup's with: once all three have loaded and
+  // their tables are known to be there.
+  const expensesHere = useMemo<ExpensesHere | null>(
+    () => (expenses.loaded && cards.loaded && budgets.loaded && has008 ? { expenses: expenses.rows, cards: cards.rows, budgets: budgets.rows, repeats: has010 } : null),
+    [expenses.loaded, expenses.rows, cards.loaded, cards.rows, budgets.loaded, budgets.rows, has008, has010]
+  )
+  const expensesHereRef = useRef(expensesHere)
+  expensesHereRef.current = expensesHere
+
   // Where a batch stands now, for the restore's result (see lib/batchStatus.ts).
   const batchLive = useCallback(
     (b: ImportBatch): BatchLive => ({
+      ...(b.restore?.expenses ? { expenses: restoredExpenses(b.restore.expenses, { expenses, cards, budgets }) } : {}),
       bets: sync.batchQueued.get(b.id) ?? NONE_QUEUED,
       moves: moves.batchQueued.get(b.id) ?? NONE_QUEUED,
       betsHeld: sync.held,
@@ -974,7 +987,7 @@ export default function App() {
       settingsOrigins,
       settingsHeld
     }),
-    [sync.batchQueued, sync.batchRefused, sync.held, moves.batchQueued, moves.batchRefused, moves.held, settingsOrigins, settingsHeld]
+    [sync.batchQueued, sync.batchRefused, sync.held, moves.batchQueued, moves.batchRefused, moves.held, settingsOrigins, settingsHeld, expenses, cards, budgets]
   )
   const batchLiveRef = useRef(batchLive)
   batchLiveRef.current = batchLive
@@ -1025,6 +1038,15 @@ export default function App() {
     return () => clearInterval(timer)
   }, [activeUserId, portsFor])
 
+  const rowHooksRef = useRef({ expenses, cards, budgets })
+  rowHooksRef.current = { expenses, cards, budgets }
+  /** Queue a restore's cards, expenses and budgets, all under one stamp. Resolves with whether storage holds them. */
+  const putExpenses = useCallback(async (x: Pick<ExpensesPlan, 'expenses' | 'cards' | 'budgets'>, stamp: string): Promise<boolean> => {
+    const rows = rowHooksRef.current
+    const saved = [await rows.cards.restoreMany(x.cards, stamp), await rows.expenses.restoreMany(x.expenses, stamp), await rows.budgets.restoreMany(x.budgets, stamp)]
+    return saved.every(Boolean)
+  }, [])
+
   /**
    * Undo a whole import or restore. It removes only what the batch wrote and
    * nobody changed since: the rows that still carry its stamp, checked here
@@ -1051,9 +1073,10 @@ export default function App() {
       const touches = {
         bets: first.ids.length > 0,
         moves: (first.moveIds ?? []).length > 0,
-        settings: Object.keys(first.restore?.settings?.after ?? {}).length > 0
+        settings: Object.keys(first.restore?.settings?.after ?? {}).length > 0,
+        expenses: first.restore?.expenses !== undefined
       }
-      if ((touches.bets && betsRef.current === null) || (touches.moves && !movesHookRef.current.loaded) || (touches.settings && !settingsLoadedRef.current)) {
+      if ((touches.bets && betsRef.current === null) || (touches.moves && !movesHookRef.current.loaded) || (touches.settings && !settingsLoadedRef.current) || (touches.expenses && !expensesHereRef.current)) {
         setToast({ kind: 'ok', text: t('undo.notLoaded') })
         return null
       }
@@ -1126,7 +1149,22 @@ export default function App() {
         setToast({ kind: 'ok', text: t(d?.why === 'wait' ? 'undo.wait' : 'undo.already') })
         return null
       }
-      const { bets: goneBets, moves: goneMoves, changedHere } = d
+      const { bets: goneBets, moves: goneMoves } = d
+      // Its expenses, cards and budgets: those that still carry its stamp, here and on the server.
+      const x = after.restore?.expenses
+      const { gone, changed } = undoExpenses(x, expensesHereRef.current)
+      const goneExpenses = [...gone.expenses, ...gone.cards, ...gone.budgets]
+      const changedHere = d.changedHere + changed
+      const rows = rowHooksRef.current
+      const savedExpenses =
+        !x ||
+        (
+          await Promise.all([
+            rows.expenses.removeMany(gone.expenses.map((r) => r.id), x.stamp),
+            rows.cards.removeMany(gone.cards.map((r) => r.id), x.stamp),
+            rows.budgets.removeMany(gone.budgets.map((r) => r.id), x.stamp)
+          ])
+        ).every(Boolean)
       // Its adds the server refused would, sent again, put back what it took out.
       await Promise.all([syncRef.current.discardBatchRefused(first.id), movesHookRef.current.discardBatchRefused(first.id)])
       // The settings as queued (a change of the user's own still pending keeps one: see queuePart).
@@ -1134,15 +1172,16 @@ export default function App() {
       const keptNow = [...(us?.kept ?? []), ...(us?.rejected ?? [])]
       const reverted = (us?.asked ?? []).filter((f) => !keptNow.includes(f))
       const keptFields = [...new Set([...(us?.keptHere ?? []), ...(us?.kept ?? [])])]
-      if (goneBets.length === 0 && goneMoves.length === 0 && reverted.length === 0) {
+      if (goneBets.length === 0 && goneMoves.length === 0 && goneExpenses.length === 0 && reverted.length === 0) {
         setToast({ kind: 'ok', text: t(changedHere > 0 || keptFields.length > 0 ? 'undo.allChanged' : after.kind === 'restore' ? 'undo.restoreNothing' : 'imp.undoNothing') })
         return null
       }
-      const saved = after.undo.phase !== 'held' && us?.phase !== 'held'
+      const saved = after.undo.phase !== 'held' && us?.phase !== 'held' && savedExpenses
       const parts = [
         after.kind === 'restore'
           ? t('undo.restoreRemoved', { bets: tn('bet', goneBets.length), moves: tn('move', goneMoves.length) })
           : t('imp.undone', { bets: tn('bet', goneBets.length) }),
+        goneExpenses.length > 0 ? t('undo.restoreExpenses', { items: [tn('expense', gone.expenses.length), tn('card', gone.cards.length), tn('budget', gone.budgets.length)].join(', ') }) : '',
         changedHere > 0 ? t('undo.changedKept', { n: changedHere }) : '',
         reverted.length > 0 ? t('undo.settingsBack', { fields: reverted.map((f) => t(`settingName.${f}`)).join(', ') }) : '',
         keptFields.length > 0 ? t('undo.settingsKept', { fields: keptFields.map((f) => t(`settingName.${f}`)).join(', ') }) : ''
@@ -1153,31 +1192,39 @@ export default function App() {
         // then queued, as the batch was; only over this Undo (a second click,
         // or one undone again since, leaves the entry as it is). Decided
         // once, as the Undo was.
-        const stamp = readdStamp([...goneBets, ...goneMoves])
+        const stamp = readdStamp([...goneBets, ...goneMoves, ...goneExpenses])
         const now = new Date().toISOString()
         let applied: boolean | null = null
         const back = await continueOperation(portsFor(uid), first.id, (b) => {
           applied ??= b.undone === true && b.undo?.at === at
           if (!applied) return b
-          return redoBatch(b, {
+          const again = redoBatch(b, {
             stamp,
             now,
             bets: goneBets.map((r) => ({ id: r.id, input: toInput(r) })),
             moves: goneMoves.map((m) => ({ id: m.id, input: { date: m.date, amount: m.amount, note: m.note } })),
             reverted
           })
+          const log = again.restore?.expenses
+          return log && again.restore
+            ? {
+                ...again,
+                restore: { ...again.restore, expenses: { ...log, stamp, expenses: gone.expenses.map((r) => r.id), cards: gone.cards.map((r) => r.id), budgets: gone.budgets.map((r) => r.id) } }
+              }
+            : again
         })
         if (!applied) {
           setToast({ kind: 'ok', text: t('undo.already') })
           return null
         }
-        return back?.parts?.bets?.phase !== 'held' && back?.parts?.moves?.phase !== 'held' && back?.restore?.settings?.phase !== 'held'
+        const savedAgain = goneExpenses.length === 0 || (await putExpenses(gone, stamp))
+        return savedAgain && back?.parts?.bets?.phase !== 'held' && back?.parts?.moves?.phase !== 'held' && back?.restore?.settings?.phase !== 'held'
       })
       // It said what happened itself (with the offer to put it back): the
       // caller adds nothing (see done).
       return null
     },
-    [activeUserId, portsFor, done, savedNote, t, tn]
+    [activeUserId, portsFor, putExpenses, done, savedNote, t, tn]
   )
 
   // From the review step: what the user chose to import, against the bets as
@@ -1239,7 +1286,7 @@ export default function App() {
     async (choice: RestoreChoice): Promise<RestoreOutcome> => {
       const uid = activeUserId
       if (!uid) return { kind: 'nothing' }
-      const now = { userId: uid, bets: betsRef.current ?? [], moves: movesRef.current, settings: settingsRef.current, currencyWritable: has008 }
+      const now = { userId: uid, bets: betsRef.current ?? [], moves: movesRef.current, settings: settingsRef.current, currencyWritable: has008, expenses: expensesHereRef.current }
       const fresh = planRestore(choice.backup, now, newId)
       if (fresh.signature !== choice.plan.signature) return { kind: 'changed', plan: fresh }
       const { plan } = choice
@@ -1247,7 +1294,9 @@ export default function App() {
       const dups = plan.duplicateBets.filter((_, i) => keep.has(plan.duplicateSources[i]))
       const add = [...plan.newBets, ...dups]
       const replaced = choice.replaceSettings ? settingsChange(settingsRef.current, plan.settings) : null
-      if (add.length === 0 && plan.newMoves.length === 0 && !replaced) return { kind: 'nothing' }
+      const x = plan.expenses
+      const extra = x ? [...x.cards, ...x.expenses, ...x.budgets] : []
+      if (add.length === 0 && plan.newMoves.length === 0 && extra.length === 0 && !replaced) return { kind: 'nothing' }
       // Every row checked before anything is written down.
       const bets = add.map((b) => ({ id: b.id, input: normalizeInput(toInput(b)) }))
       const movesPayload = plan.newMoves.map((m) => ({ id: m.id, input: normalizeMove({ date: m.date, amount: m.amount, note: m.note }) }))
@@ -1271,6 +1320,9 @@ export default function App() {
           skippedMoves: plan.sameMoves + plan.changedMoves,
           skippedDuplicates: plan.duplicateBets.length - dups.length,
           ...(replaced ? { settings: { ...replaced, editedAt: stamp, phase: 'prepared' as const } } : {}),
+          ...(x && extra.length + x.same > 0
+            ? { expenses: { stamp: readdStamp(extra), expenses: x.expenses.map((e) => e.id), cards: x.cards.map((c) => c.id), budgets: x.budgets.map((b) => b.id), skipped: x.same } }
+            : {}),
           failed: [],
           held: []
         }
@@ -1281,9 +1333,12 @@ export default function App() {
         if (err instanceof HistoryFullError) throw new StorageWriteError(err)
         throw err
       }
+      // Written down first, so the Undo knows them; a window closed in between leaves some out, the result says so,
+      // and the same file adds them.
+      if (x && entry.restore?.expenses && extra.length > 0) await putExpenses(x, entry.restore.expenses.stamp)
       return { kind: 'done', batch: entry.id }
     },
-    [activeUserId, portsFor, has008]
+    [activeUserId, portsFor, has008, putExpenses]
   )
 
   /**
@@ -1729,6 +1784,7 @@ export default function App() {
             restoreReady={moves.loaded && settingsLoaded}
             backupReady={moves.loaded && settingsLoaded && expenses.loaded && cards.loaded && budgets.loaded}
             currencyWritable={has008}
+            expensesHere={expensesHere}
             batches={batches}
             importing={sync.importing}
             live={batchLive}

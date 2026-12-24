@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react'
 import type { BankrollMove, Bet, BetInput, OddsFormat, Settings } from '../../../shared/types'
 import type { ImportBatch } from '../data/imports'
+import type { ExpensesHere } from '../lib/restoreExpenses'
 import { expensesHeld, readBackup, planRestore, type Backup, type BadEntry, type RestorePlan } from '../lib/backup'
 import { batchStatus, type BatchLive, type BatchStatus, type PartStatus, type RecoveryAction, type SettingsStatus } from '../lib/batchStatus'
 import { refusalText } from '../lib/betForm'
@@ -62,6 +63,8 @@ interface Props {
    * a restore may set the expenses currency (see planRestore).
    */
   currencyWritable: boolean
+  /** The expenses, cards and budgets here (null until all three have loaded): what a restore compares the backup's with. */
+  expensesHere: ExpensesHere | null
   batches: ImportBatch[]
   /** Imports still on their way, by their batch. */
   importing: ReadonlyMap<string, { done: number; total: number }>
@@ -213,6 +216,7 @@ export default function DataDialog(props: Props) {
     backupReady,
     restoreReady,
     currencyWritable,
+    expensesHere,
     batches,
     importing,
     live,
@@ -294,12 +298,12 @@ export default function DataDialog(props: Props) {
         return plan.signature === cur.plan.signature ? cur : withImportPlan(cur, plan)
       }
       if (cur.kind === 'restore') {
-        const plan = planRestore(cur.backup, { userId: account.id, bets, moves, settings: settingsRef.current, currencyWritable }, newId)
+        const plan = planRestore(cur.backup, { userId: account.id, bets, moves, settings: settingsRef.current, currencyWritable, expenses: expensesHere }, newId)
         return plan.signature === cur.plan.signature ? cur : withRestorePlan(cur, plan)
       }
       return cur
     })
-  }, [bets, moves, settingsText, account.id, currencyWritable])
+  }, [bets, moves, settingsText, account.id, currencyWritable, expensesHere])
 
   const pickCsv = async (file: File): Promise<void> => {
     const text = await file.text()
@@ -323,7 +327,7 @@ export default function DataDialog(props: Props) {
       go({ kind: 'restoreProblem', file: file.name, key: read.key, vars: read.vars })
       return
     }
-    const plan = planRestore(read.backup, { userId: account.id, bets, moves, settings, currencyWritable }, newId)
+    const plan = planRestore(read.backup, { userId: account.id, bets, moves, settings, currencyWritable, expenses: expensesHere }, newId)
     // The settings are offered, not imposed: replaced only when asked (see planRestore).
     go({ kind: 'restore', file: file.name, fingerprint: fingerprint(text), backup: read.backup, bad: read.bad, plan, keep: new Set(), changed: false })
   }
@@ -342,6 +346,8 @@ export default function DataDialog(props: Props) {
       setBusy(false)
     }
   }
+
+  const expenseItems = (n: { expenses: number; cards: number; budgets: number }): string => expenseCounts(n, tn)
 
   const rowLine = (r: PlannedRow): ReactElement => {
     const status = r.input.status ?? 'pending'
@@ -509,7 +515,11 @@ export default function DataDialog(props: Props) {
     const held = expensesHeld(backup)
     const keptDups = plan.duplicateSources.filter((src) => step.keep.has(src)).length
     const addBets = plan.newBets.length + keptDups
-    const nothing = addBets === 0 && plan.newMoves.length === 0 && !(replaceSettings && plan.settingsDiffer)
+    const added = plan.expenses && { expenses: plan.expenses.expenses.length, cards: plan.expenses.cards.length, budgets: plan.expenses.budgets.length }
+    const addsExpenses = added !== null && added.expenses + added.cards + added.budgets > 0
+    const nothing = addBets === 0 && plan.newMoves.length === 0 && !addsExpenses && !(replaceSettings && plan.settingsDiffer)
+    const from = backup.settings.expenseCurrency
+    const otherCurrency = added !== null && added.expenses + added.budgets > 0 && from !== undefined && from !== settings.expenseCurrency && !replaceSettings
     const confirmRestore = (): Promise<void> =>
       run(async () => {
         const out = await onRestore({ backup, plan, keepSources: [...step.keep], replaceSettings, file: step.file, fingerprint: step.fingerprint })
@@ -547,11 +557,18 @@ export default function DataDialog(props: Props) {
           <li>{t('backup.movesNew', { n: plan.newMoves.length })}</li>
           {plan.sameMoves > 0 && <li>{t('backup.movesSame', { n: plan.sameMoves })}</li>}
           {plan.changedMoves > 0 && <li>{t('backup.movesChanged', { n: plan.changedMoves })}</li>}
+          {addsExpenses && <li>{t('backup.expensesNew', { items: expenseItems(added) })}</li>}
+          {plan.expenses && plan.expenses.same > 0 && <li>{t('backup.expensesSame', { n: plan.expenses.same })}</li>}
         </ul>
-        {held.expenses + held.cards + held.budgets > 0 && (
-          // Read and counted, never restored (nor counted as restored) by this version.
+        {!plan.expenses && held.expenses + held.cards + held.budgets > 0 && (
+          // What is here of them is not known on this device yet: nothing to compare them with.
           <p className="draft-note restore-expenses" role="note">
-            {t('backup.expensesHeld', { expenses: tn('expense', held.expenses), cards: tn('card', held.cards), budgets: tn('budget', held.budgets) })}
+            {t('backup.expensesHeld', { items: expenseItems(held) })}
+          </p>
+        )}
+        {otherCurrency && (
+          <p className="draft-note restore-currency" role="note">
+            {t('backup.expensesCurrency', { from, to: settings.expenseCurrency })}
           </p>
         )}
 
@@ -595,7 +612,7 @@ export default function DataDialog(props: Props) {
               className="imp-list imp-rejected"
               render={(b) => (
                 <li key={`${b.kind}${b.index}`}>
-                  <span className="imp-line">{t(b.kind === 'bet' ? 'backup.betN' : 'backup.moveN', { n: b.index })}</span> {t(b.key, b.vars)}
+                  <span className="imp-line">{t(`backup.${b.kind}N`, { n: b.index })}</span> {t(b.key, b.vars)}
                 </li>
               )}
             />
@@ -721,6 +738,7 @@ export default function DataDialog(props: Props) {
                       <span className="hint">
                         {humanDate(b.at.slice(0, 10))} · {tn('bet', b.ids.length)}
                         {b.moveIds && b.moveIds.length > 0 ? ` · ${t('data.movesN', { n: b.moveIds.length })}` : ''}
+                        {b.restore?.expenses ? ` · ${expenseItems({ expenses: b.restore.expenses.expenses.length, cards: b.restore.expenses.cards.length, budgets: b.restore.expenses.budgets.length })}` : ''}
                         {b.restore?.settings ? ` · ${t('data.settingsOnly')}` : ''} · <span className="data-batch-state">{batchState(b, st)}</span>
                       </span>
                     </span>
@@ -897,7 +915,7 @@ function RestoreResult({
         {x}{' '}
       </span>
     ))
-  const states = [st.bets.state, st.moves.state, st.settings.state]
+  const states = [st.bets.state, st.moves.state, st.settings.state, ...(st.expenses.waiting > 0 ? ['waiting'] : [])]
   const overall = st.complete
     ? st.untracked > 0
       ? 'result.completeUntracked'
@@ -914,6 +932,7 @@ function RestoreResult({
         ? 'result.preparingAll'
         : 'result.pending'
   const undo = st.undo
+  const hereNow = st.expenses.here.expenses + st.expenses.here.cards + st.expenses.here.budgets
   const reason = st.settings.reason ?? batch.reason
   const recoverButtons = st.actions.length > 0 && (
     <div className="result-recover">
@@ -945,6 +964,19 @@ function RestoreResult({
             <dd>
               {show(lines(st.moves, (n) => tn('move', n)))}
               {st.skipped.moves > 0 && <span className="result-line">{t('result.skipped', { n: st.skipped.moves })}</span>}
+            </dd>
+          </div>
+        )}
+        {(st.expenses.planned > 0 || st.skipped.expenses > 0) && (
+          <div className={`result-part is-${st.expenses.waiting > 0 ? 'waiting' : 'done'} result-expenses`}>
+            <dt>{t('result.expensesLabel')}</dt>
+            <dd>
+              {show([
+                st.expenses.planned === 0 ? t('result.none') : hereNow > 0 ? t('result.expensesAdded', { items: expenseCounts(st.expenses.here, tn) }) : '',
+                st.expenses.waiting > 0 ? t('result.expensesWaiting', { n: st.expenses.waiting }) : '',
+                st.expenses.planned > hereNow ? t('result.expensesGone', { n: st.expenses.planned - hereNow }) : '',
+                st.skipped.expenses > 0 ? t('result.skipped', { n: st.skipped.expenses }) : ''
+              ])}
             </dd>
           </div>
         )}
@@ -1016,6 +1048,11 @@ function RestoreResult({
       </footer>
     </div>
   )
+}
+
+/** "44 expenses, 2 cards": what there is of each, with none left out. */
+function expenseCounts(n: { expenses: number; cards: number; budgets: number }, tn: ReturnType<typeof useLang>['tn']): string {
+  return [n.expenses > 0 ? tn('expense', n.expenses) : '', n.cards > 0 ? tn('card', n.cards) : '', n.budgets > 0 ? tn('budget', n.budgets) : ''].filter(Boolean).join(', ')
 }
 
 /** The class names the recovery buttons had before (kept for what looks for them). */

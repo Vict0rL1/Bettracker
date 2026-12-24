@@ -120,6 +120,13 @@ export interface RestoreLog {
   /** Possible duplicates of bets here (another account's backup) the user chose to skip. */
   skippedDuplicates: number
   /**
+   * The expenses, cards and budgets it added (their ids), all with the same
+   * `updated_at` (`stamp`), and how many of the file's were here already.
+   * They go through their own queues (data/useRowSync.ts), like any change to
+   * them: how they stand is read from the rows themselves, never kept here.
+   */
+  expenses?: { stamp: string; expenses: string[]; cards: string[]; budgets: string[]; skipped: number }
+  /**
    * The settings it replaces: each field as it was and as the backup has it,
    * written at `editedAt`. Tried again or put forward again, only the fields
    * in `write`, and only where the server still holds `guard`.

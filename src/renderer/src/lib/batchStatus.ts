@@ -23,6 +23,8 @@ export interface BatchLive {
   settingsOrigins: Partial<Record<SettingsField, string>>
   /** Storage refuses the pending settings: in this window only. */
   settingsHeld: boolean
+  /** A restore's expenses, cards and budgets: those here now, and how many still wait to be sent (they have queues of their own). */
+  expenses?: { expenses: number; cards: number; budgets: number; waiting: number }
 }
 
 /**
@@ -103,8 +105,10 @@ export interface BatchStatus {
   bets: PartStatus
   moves: PartStatus
   settings: SettingsStatus
+  /** A restore's expenses, cards and budgets (see RestoreLog.expenses): how many it added, and what is here of them now. */
+  expenses: { planned: number; here: { expenses: number; cards: number; budgets: number }; waiting: number }
   /** Left out by the plan: here already, or possible duplicates the user skipped. */
-  skipped: { bets: number; moves: number; duplicates: number }
+  skipped: { bets: number; moves: number; duplicates: number; expenses: number }
   /** Every part has its answers, and nothing failed or was refused. */
   complete: boolean
   /** Finished, but something was skipped by the server (deleted elsewhere) or kept by a later change. */
@@ -270,7 +274,10 @@ export function batchStatus(b: ImportBatch, live: BatchLive): BatchStatus {
     r?.phase ?? legacyPhase(b, 'settings'),
     undone
   )
-  const states = [bets.state, moves.state, settingsPart.state]
+  const x = b.restore?.expenses
+  const here = live.expenses ?? { expenses: 0, cards: 0, budgets: 0, waiting: 0 }
+  const extra = { planned: x ? x.expenses.length + x.cards.length + x.budgets.length : 0, here, waiting: undone ? 0 : here.waiting }
+  const states = [bets.state, moves.state, settingsPart.state, ...(extra.waiting > 0 ? (['waiting'] as const) : [])]
   const complete = states.every((x) => x === 'none' || x === 'done')
   const undo = undoStatus(b, live)
   // Undone: only its Undo can still need something (the batch's own parts are no longer wanted:
@@ -297,13 +304,14 @@ export function batchStatus(b: ImportBatch, live: BatchLive): BatchStatus {
     bets,
     moves,
     settings: settingsPart,
-    skipped: { bets: b.restore?.skippedBets ?? 0, moves: b.restore?.skippedMoves ?? 0, duplicates: b.restore?.skippedDuplicates ?? 0 },
+    expenses: extra,
+    skipped: { bets: b.restore?.skippedBets ?? 0, moves: b.restore?.skippedMoves ?? 0, duplicates: b.restore?.skippedDuplicates ?? 0, expenses: x?.skipped ?? 0 },
     complete,
     skippedLater: complete && (bets.absent + moves.absent > 0 || settingsPart.kept.length > 0),
     notAdded: undone ? 0 : notThere,
     untracked: bets.untracked + moves.untracked,
-    addedAny: there > 0,
-    nothingToUndo: !undone && complete && bets.untracked + moves.untracked === 0 && there === 0 && notThere > 0,
+    addedAny: there + extra.planned > 0,
+    nothingToUndo: !undone && complete && extra.planned === 0 && bets.untracked + moves.untracked === 0 && there === 0 && notThere > 0,
     actions,
     ...(undo ? { undo } : {})
   }

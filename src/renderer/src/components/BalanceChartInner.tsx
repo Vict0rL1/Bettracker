@@ -85,6 +85,7 @@ export default function BalanceChartInner({ mode, data }: Props) {
               const parts: string[] = []
               if (point.dayTotal !== 0) parts.push(bankroll ? t('chart.betsDay', { amount: fmt.signed(point.dayTotal) }) : `${t('chart.day')} ${fmt.signed(point.dayTotal)}`)
               if (point.moved) parts.push(t(point.moved > 0 ? 'chart.depositDay' : 'chart.withdrawalDay', { amount: fmt.signed(point.moved) }))
+              else if (point.evenMoves) parts.push(t('chart.movesEven'))
               sub = `${humanDate(point.date)} · ${parts.length > 0 ? parts.join(' · ') : `${t('chart.day')} ${t('chart.push')}`}`
             }
             return (
@@ -121,7 +122,7 @@ export default function BalanceChartInner({ mode, data }: Props) {
           dot={
             bankroll
               ? (props: { cx?: number; cy?: number; index?: number; payload?: ChartPoint }) =>
-                  props.payload?.moved ? (
+                  props.payload?.moved || props.payload?.evenMoves ? (
                     <circle key={props.index} cx={props.cx} cy={props.cy} r={3} fill="var(--text-3)" stroke="var(--card-solid)" strokeWidth={1.5} />
                   ) : (
                     <g key={props.index} />

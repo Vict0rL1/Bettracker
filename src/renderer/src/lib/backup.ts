@@ -12,6 +12,7 @@ import {
   type SettingsPatch
 } from '../../../shared/types'
 import { duplicateKey } from './importPlan'
+import { planExpenses, type ExpensesHere, type ExpensesPlan } from './restoreExpenses'
 import type { StringKey } from './strings'
 import { InputError, MAX_AMOUNT, normalizeBudget, normalizeCard, normalizeExpense, normalizeInput, normalizeMove, round2 } from './validate'
 
@@ -45,11 +46,10 @@ import { InputError, MAX_AMOUNT, normalizeBudget, normalizeCard, normalizeExpens
  *
  * The three expense lists and `settings.expenseCurrency` came later (the
  * expenses, migration 008) and are optional: a file from before has none,
- * and an app from before ignores them, so `version` stays 1. This version
- * reads and counts them but can't restore them yet (only the currency, which
- * is a setting like the others): the restore says so, and never counts them
- * as restored. A malformed expense list is treated as absent, never as a
- * damaged file, so it can't keep the bets and moves from being restored.
+ * and an app from before ignores them, so `version` stays 1. A malformed
+ * expense list is treated as absent, never as a damaged file, so it can't
+ * keep the bets and moves from being restored; a bad entry in one is left
+ * out and listed, like a bad bet.
  *
  * An expense's `originalAmount`, `originalCurrency` and `fxRate` came later
  * still (an expense paid in another currency, migration 009) and are optional
@@ -79,7 +79,7 @@ export interface Backup {
   bets: Bet[]
   moves: BankrollMove[]
   settings: BackupSettings
-  /** Kept in the file, read and counted, not restored by this version. */
+  /** From before the expenses, a file has none of the three. */
   expenses?: Expense[]
   expenseCards?: ExpenseCard[]
   expenseBudgets?: ExpenseBudget[]
@@ -146,7 +146,7 @@ export function downloadBackup(backup: Backup): void {
 
 /** An entry of the file that can't be restored, and why. */
 export interface BadEntry {
-  kind: 'bet' | 'move'
+  kind: 'bet' | 'move' | 'expense' | 'card' | 'budget'
   /** Its place in the file's list, from 1. */
   index: number
   key: StringKey
@@ -245,11 +245,9 @@ export function readBackup(text: string): ReadBackup {
     }
   })
 
-  // The expenses, cards and budgets: optional, and only read and counted
-  // (this version can't restore them). A list that is missing or not a list
-  // is left out; an entry that fails the app's checks is dropped without a
-  // word, since nothing of them is restored anyway.
-  const expenses = optionalList(raw.expenses, (e, id, createdAt, updatedAt): Expense => {
+  // The expenses, cards and budgets: optional. A list that is missing or not
+  // a list is left out.
+  const expenses = optionalList(raw.expenses, 'expense', bad, (e, id, createdAt, updatedAt): Expense => {
     const amount = typeof e.amount === 'number' ? e.amount : NaN
     const clean = normalizeExpense({
       date: str(e.date),
@@ -270,11 +268,11 @@ export function readBackup(text: string): ReadBackup {
     })
     return { id, ...clean, repeats: clean.repeats ?? false, repeatOf: clean.repeatOf ?? null, createdAt, updatedAt }
   })
-  const expenseCards = optionalList(raw.expenseCards, (c, id, createdAt, updatedAt): ExpenseCard => {
+  const expenseCards = optionalList(raw.expenseCards, 'card', bad, (c, id, createdAt, updatedAt): ExpenseCard => {
     const clean = normalizeCard({ name: str(c.name), last4: str(c.last4), kind: c.kind as CardKind, archived: c.archived === true })
     return { id, ...clean, createdAt, updatedAt }
   })
-  const expenseBudgets = optionalList(raw.expenseBudgets, (b, id, createdAt, updatedAt): ExpenseBudget => {
+  const expenseBudgets = optionalList(raw.expenseBudgets, 'budget', bad, (b, id, createdAt, updatedAt): ExpenseBudget => {
     const clean = normalizeBudget({ scope: b.scope as BudgetScope, target: str(b.target), monthlyLimit: typeof b.monthlyLimit === 'number' ? b.monthlyLimit : NaN })
     return { id, ...clean, createdAt, updatedAt }
   })
@@ -328,20 +326,28 @@ export function readBackup(text: string): ReadBackup {
  * One of the backup's optional lists (expenses, cards, budgets): undefined
  * when the file has none or it is not a list. Each entry needs a UUID id not
  * seen before and must pass `make` (the app's own checks, which throw);
- * anything else is dropped.
+ * anything else is left out and listed in `bad`.
  */
-function optionalList<T>(list: unknown, make: (entry: Record<string, unknown>, id: string, createdAt: string, updatedAt: string) => T): T[] | undefined {
+function optionalList<T>(
+  list: unknown,
+  kind: BadEntry['kind'],
+  bad: BadEntry[],
+  make: (entry: Record<string, unknown>, id: string, createdAt: string, updatedAt: string) => T
+): T[] | undefined {
   if (!Array.isArray(list)) return undefined
   const out: T[] = []
   const seen = new Set<string>()
-  for (const entry of list) {
-    if (!isObject(entry) || typeof entry.id !== 'string' || !UUID.test(entry.id) || seen.has(entry.id)) continue
+  for (const [i, entry] of list.entries()) {
+    if (!isObject(entry) || typeof entry.id !== 'string' || !UUID.test(entry.id) || seen.has(entry.id)) {
+      bad.push({ kind, index: i + 1, key: 'backup.badEntry', vars: {} })
+      continue
+    }
     const createdAt = str(entry.createdAt, new Date(0).toISOString())
     try {
       out.push(make(entry, entry.id, createdAt, str(entry.updatedAt, createdAt)))
       seen.add(entry.id)
-    } catch {
-      // Not a valid entry: dropped (see above).
+    } catch (err) {
+      bad.push({ kind, index: i + 1, ...reason(err) })
     }
   }
   return out
@@ -360,8 +366,8 @@ function optionalList<T>(list: unknown, make: (entry: Record<string, unknown>, i
  *    duplicate, skipped unless the user keeps it.
  *  - The settings replace these only when the user asks (`settingsDiffer`
  *    says whether there is anything to replace).
- *  - The expenses, cards and budgets in the file are never restored by this
- *    version (the review says how many there are; see expensesHeld).
+ *  - The expenses, cards and budgets by the same rules (see planExpenses),
+ *    once this device knows what is here already.
  */
 export interface RestorePlan {
   otherAccount: boolean
@@ -383,6 +389,8 @@ export interface RestorePlan {
   changedMoves: number
   settingsDiffer: boolean
   settings: SettingsPatch
+  /** The expenses, cards and budgets; null when the file has none, or what is here of them is not known (see `here.expenses`). */
+  expenses: ExpensesPlan | null
   /**
    * What the plan would do, the same whenever it is made from the same data:
    * made again just before it is applied, a different one means the data
@@ -409,6 +417,8 @@ export function planRestore(
      * by a database from before 008, and hold the other settings with it.
      */
     currencyWritable?: boolean
+    /** The expenses, cards and budgets here, once all three have loaded. */
+    expenses?: ExpensesHere | null
   },
   newId: () => string
 ): RestorePlan {
@@ -432,6 +442,7 @@ export function planRestore(
     changedMoves: 0,
     settingsDiffer: false,
     settings: backup.settings,
+    expenses: here.expenses && Object.values(expensesHeld(backup)).some((n) => n > 0) ? planExpenses(backup, here.expenses, here.userId, newId) : null,
     signature: ''
   }
   // Where each planned row comes from in the backup, for the signature.
@@ -510,7 +521,8 @@ export function planRestore(
     plan.sameMoves,
     plan.changedMoves,
     plan.settingsDiffer,
-    SETTING_FIELDS.map((k) => s[k])
+    SETTING_FIELDS.map((k) => s[k]),
+    plan.expenses && [plan.expenses.sources, plan.expenses.same]
   ])
   return plan
 }

@@ -40,6 +40,8 @@ export interface ChartPoint {
   dayTotal: number
   /** Bankroll view only: that day's deposits less withdrawals, and the money put in so far. */
   moved?: number
+  /** Money moved that day, but as much came out as went in. */
+  evenMoves?: true
   funded?: number
   /** The point before the first day shown: the balance carried in (bankroll), or the $0 a P/L curve starts from. */
   opening?: true
