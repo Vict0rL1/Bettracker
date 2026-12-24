@@ -331,6 +331,46 @@ test.describe('what a second look at the same forms found', () => {
     await expect(amountBox(page)).toHaveValue('')
   })
 
+  test('a casino loss typed by hand stays as typed after its form is closed and opened again', async ({ page }) => {
+    await boot(page, { settings: {} })
+    const open = async (): Promise<void> => {
+      await addBet(page)
+      await page.locator('.quick-more').click()
+    }
+    await open()
+    await day(page).locator('.bet-form').getByLabel(/^Sport/).first().fill('Casino')
+    await status(page, 'loss').click()
+    await amountBox(page).fill('30')
+    await day(page).locator('.bet-form').getByLabel(/^Stake/).first().fill('30')
+    await page.keyboard.press('Escape')
+    await open()
+    await day(page).locator('.bet-form').getByLabel(/^Stake/).first().fill('50')
+    await expect(amountBox(page)).toHaveValue('30')
+  })
+
+  test('More details over a kept form of the other kind brings its own tags; a casino game typed alone goes along', async ({ page }) => {
+    await boot(page, { settings: {} })
+    const quick = page.locator('.quick-modal')
+    const box = (name: RegExp) => day(page).locator('.bet-form').getByLabel(name).first()
+    await addBet(page)
+    await quick.getByRole('radio', { name: 'Casino' }).click()
+    await quick.getByLabel(/^Other game/).fill('Baccarat')
+    await page.locator('.quick-more').click()
+    await expect(box(/^Sport/)).toHaveValue('Casino')
+    await expect(box(/^Bet type/)).toHaveValue('Baccarat')
+    await box(/^Note/).fill('kept')
+    await page.keyboard.press('Escape')
+    await addBet(page)
+    await quick.getByRole('radio', { name: 'Sports' }).click()
+    const sport = await quick.getByLabel(/^Sport/).first().inputValue()
+    expect(sport).not.toBe('')
+    await quick.locator('.quick-row').first().locator('input').first().fill('25')
+    await page.locator('.quick-more').click()
+    await expect(box(/^Sport/)).toHaveValue(sport)
+    await expect(box(/^Bet type/)).not.toHaveValue('Baccarat')
+    await expect(box(/^Note/)).toHaveValue('kept')
+  })
+
   test('"what you typed is kept" waiting behind an Undo is dropped once the bet has been logged', async ({ page }) => {
     await boot(page, { settings: {} })
     await page.evaluate(() => {

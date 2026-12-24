@@ -1114,6 +1114,9 @@ describe('review of the rebuild — queues and generations', () => {
     expect(onlyUndoneAdds([bulk], undone)).toBe(true)
     expect(onlyUndoneAdds([deposit], undone)).toBe(true)
     expect(onlyUndoneAdds([deposit, edit], undone)).toBe(false)
+    // An edit folded into the add is the user's too; a restored expense nobody edited is not one.
+    expect(onlyUndoneAdds([{ ...deposit, editedAt: 'E2' } as typeof deposit], undone)).toBe(false)
+    expect(onlyUndoneAdds([{ ...deposit, editedAt: 'S', keep: true } as typeof deposit], undone)).toBe(true)
     expect(onlyUndoneAdds([bulk], () => false)).toBe(false)
     expect(onlyUndoneAdds([{ opId: 'd', kind: 'delete', id: 'b1', ifStamp: S, batch: 'R' }], undone)).toBe(false)
     expect(onlyUndoneAdds([], undone)).toBe(false)

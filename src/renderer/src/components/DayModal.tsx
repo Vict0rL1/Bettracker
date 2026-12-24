@@ -143,8 +143,9 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
       fields,
       baseline,
       restored: draft !== null,
-      // A draft's amount that its own stake and odds give, for a result other than the bet's, was worked out, not typed.
-      amountTyped: draft ? draft.amount !== '' && !(draft.status !== baseline.status && draft.amount === workedOut(draft, b)) : b !== null && as === undefined && b.amount !== null
+      // A draft's amount that its own stake and odds give, for a result other than the bet's, was worked out, not typed
+      // (a casino play's result always is).
+      amountTyped: draft ? draft.amount !== '' && !(!isCasino(draft.sport) && draft.status !== baseline.status && draft.amount === workedOut(draft, b)) : b !== null && as === undefined && b.amount !== null
     }
   }
 

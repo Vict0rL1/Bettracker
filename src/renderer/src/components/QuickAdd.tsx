@@ -396,7 +396,7 @@ export default function QuickAdd({ bets, settings, suggestions, bankroll, onAdd,
       return
     }
     const play = { stake: wageredStr, odds: '', sport: CASINO_SPORT, book: site, betType: canonicalGame(game), profit: amountStr }
-    onMore({ date: day, ...play }, amountStr !== '' || wageredStr !== '' ? play : {})
+    onMore({ date: day, ...play }, sameCasino(casino, blankRef.current.casino) ? {} : play)
   }
 
   const games = useMemo(() => casinoValues(bets, 'betType'), [bets])

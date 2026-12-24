@@ -112,7 +112,7 @@ import { budgetId, occurrenceId } from './lib/stableId'
 import { loadView, saveView, type AppView } from './lib/view'
 import { lazyPart } from './lib/lazyPart'
 import { intentView, keepIntent, settleIntent, startIntent, type AddIntent } from './lib/intent'
-import { isCasinoBet, type QuickKind } from './lib/casino'
+import { isCasino, isCasinoBet, type QuickKind } from './lib/casino'
 import type { RepeatBox } from './components/expenses/ExpenseSheet'
 
 // The expenses' screens, Recharts with them, load only when the Expenses view
@@ -232,8 +232,9 @@ export default function App() {
   const waitingToast = useRef<{ msg: ToastMsg; still: () => boolean } | null>(null)
   const sayAfter = useCallback(
     (msg: ToastMsg, still: () => boolean = () => true): void => {
-      if (toastRef.current?.action) waitingToast.current = { msg, still }
-      else setToast(msg)
+      if (!toastRef.current?.action) setToast(msg)
+      // One waits at a time: a problem is not dropped for a lesser message.
+      else if (msg.kind === 'error' || waitingToast.current?.msg.kind !== 'error') waitingToast.current = { msg, still }
     },
     [setToast]
   )
@@ -1795,11 +1796,12 @@ export default function App() {
             }}
             onMore={(draft, typed) => {
               // The full form for the day chosen, with what was typed. Over one left half filled there, only the boxes
-              // changed here: what the quick add opened with never takes the place of what was typed.
+              // changed here: what the quick add opened with never takes the place of what was typed. A sports bet over a
+              // casino play (or the other way round) brings all of its own: their tags don't mix.
               const day = draft.date
               if (activeUserId) {
                 const kept = loadDayDraft(activeUserId, day, null)
-                const { profit, ...boxes } = kept ? typed : draft
+                const { profit, ...boxes } = kept && isCasino(kept.sport) === isCasino(draft.sport) ? typed : draft
                 if (!kept || Object.keys(typed).length > 0) {
                   const { stake, odds, sport, book, betType } = { ...(kept ?? draft), ...boxes }
                   saveDayDraft(activeUserId, dayDraftId(day, null), {
