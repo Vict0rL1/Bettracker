@@ -420,6 +420,21 @@ describe('loadOutbox — queues written by older versions', () => {
 })
 
 describe('enqueueOp', () => {
+  // A backup's row keeps the time it was made (queuedAt) and carries the restore's stamp (editedAt): its Undo names the stamp.
+  it('the Undo of a restore cancels its own unsent add, also over an earlier delete of the row, and leaves an edited one', () => {
+    const restored: PendingOp<unknown> = { opId: 'r', kind: 'add', id: 'x', input: {}, queuedAt: 'MADE', editedAt: '2026-12-01T00:00:00.000Z', keep: true }
+    const undo: PendingOp<unknown> = { opId: 'u', kind: 'delete', id: 'x', ifStamp: '2026-12-01T00:00:00.000Z' }
+    const gone: PendingOp<unknown> = { opId: 'd', kind: 'delete', id: 'x' }
+    expect(enqueueOp([restored], undo)).toEqual([])
+    expect(enqueueOp([gone, restored], undo)).toEqual([gone])
+    expect(enqueueOp([{ ...restored, sent: true }], undo)).toEqual([{ ...restored, sent: true }, undo])
+    const edited = enqueueOp([restored], { opId: 'e', kind: 'update', id: 'x', input: { a: 1 }, editedAt: '2026-12-02T00:00:00.000Z' })
+    // The user's own edit no longer gives way to what the server has.
+    expect(edited).toMatchObject([{ kind: 'add', editedAt: '2026-12-02T00:00:00.000Z' }])
+    expect((edited[0] as { keep?: true }).keep).toBeUndefined()
+    expect(enqueueOp(edited, undo)).toEqual(edited)
+  })
+
   it('rewrites a not-yet-synced add rather than queueing a second op', () => {
     const out = enqueueOp([add('a', { amount: 10 })], update('a', 55))
     expect(out).toHaveLength(1)

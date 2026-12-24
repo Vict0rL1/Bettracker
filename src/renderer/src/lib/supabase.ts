@@ -35,6 +35,14 @@ export const isConfigured = Boolean(injected) || env?.status === 'ok'
 export const AUTH_STORAGE_KEY = 'bettracker-auth'
 
 /**
+ * Kept from the tap on Sign out until the server has been told (which waits
+ * for a renewal on its way, or for the network to give up). A window closed
+ * in between leaves the session stored: the next start finishes the job here
+ * instead of opening the account again.
+ */
+export const SIGNING_OUT_KEY = 'bettracker:signing-out'
+
+/**
  * True while this device holds a session, even one that ran out and can't be
  * renewed for want of a connection. False once Supabase ended it (a sign-out
  * on another device): then only a new sign-in brings it back.
@@ -68,6 +76,15 @@ function makeClient(): SupabaseClient {
         throw new Error('Supabase is not configured — set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY')
       }
     })
+  }
+
+  try {
+    if (localStorage.getItem(SIGNING_OUT_KEY)) {
+      localStorage.removeItem(AUTH_STORAGE_KEY)
+      localStorage.removeItem(SIGNING_OUT_KEY)
+    }
+  } catch {
+    // storage unavailable: no session was kept either
   }
 
   const rest = timeoutFetch(REQUEST_TIMEOUT_MS)

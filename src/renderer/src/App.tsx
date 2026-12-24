@@ -675,6 +675,10 @@ export default function App() {
 
   const handleAddExpense = useCallback(
     async (input: ExpenseInput): Promise<void> => {
+      // Another device added this month's while the sheet was open: said there, never a second one.
+      if (input.repeatOf && expenses.rows.some((e) => e.repeatOf === input.repeatOf && e.date.slice(0, 7) === input.date.slice(0, 7))) {
+        throw new Error(t('exp.repeatThere', { name: input.merchant || t('exp.thisExpense') }))
+      }
       const stable = occurrenceId(input, expenses.rows)
       const { saved, id } = await expenses.add(input, stable ? { id: stable, after: stampSeen.current.get(stable) } : undefined)
       // The card and category for next time, and the currency when it was paid in another one.
@@ -1177,11 +1181,15 @@ export default function App() {
         return null
       }
       const saved = after.undo.phase !== 'held' && us?.phase !== 'held' && savedExpenses
+      const removed = [
+        goneBets.length > 0 ? tn('bet', goneBets.length) : '',
+        goneMoves.length > 0 ? tn('move', goneMoves.length) : '',
+        gone.expenses.length > 0 ? tn('expense', gone.expenses.length) : '',
+        gone.cards.length > 0 ? tn('card', gone.cards.length) : '',
+        gone.budgets.length > 0 ? tn('budget', gone.budgets.length) : ''
+      ].filter(Boolean)
       const parts = [
-        after.kind === 'restore'
-          ? t('undo.restoreRemoved', { bets: tn('bet', goneBets.length), moves: tn('move', goneMoves.length) })
-          : t('imp.undone', { bets: tn('bet', goneBets.length) }),
-        goneExpenses.length > 0 ? t('undo.restoreExpenses', { items: [tn('expense', gone.expenses.length), tn('card', gone.cards.length), tn('budget', gone.budgets.length)].join(', ') }) : '',
+        after.kind !== 'restore' ? t('imp.undone', { bets: tn('bet', goneBets.length) }) : removed.length > 0 ? t('undo.restoreRemoved', { items: removed.join(', ') }) : '',
         changedHere > 0 ? t('undo.changedKept', { n: changedHere }) : '',
         reverted.length > 0 ? t('undo.settingsBack', { fields: reverted.map((f) => t(`settingName.${f}`)).join(', ') }) : '',
         keptFields.length > 0 ? t('undo.settingsKept', { fields: keptFields.map((f) => t(`settingName.${f}`)).join(', ') }) : ''

@@ -46,7 +46,7 @@ test.describe('full backup', () => {
     expect(backup.settings).toMatchObject({ startingBankroll: 1000, oddsFormat: 'decimal', unitSize: 10 })
   })
 
-  test('also holds the expenses, their cards, budgets and currency, which this version reads back but can’t restore yet', async ({ page }) => {
+  test('also holds the expenses, their cards, budgets and currency, which wait to be restored until what is here of them is known', async ({ page }) => {
     const cardId = '6f9619ff-8b86-4011-b42d-00cf4fc964ff'
     await boot(page, {
       entries: BETS,
@@ -70,11 +70,11 @@ test.describe('full backup', () => {
     expect(backup.expenseCards).toEqual([expect.objectContaining({ id: cardId, name: 'Visa', last4: '1234', kind: 'credit', archived: false })])
     expect(backup.expenseBudgets).toEqual([expect.objectContaining({ scope: 'total', target: '', monthlyLimit: 600 })])
 
-    // Restored: the review says what else the file holds, and never counts it.
+    // Restored: the review says what else the file holds, and why it waits.
     // Nor is the file's currency offered: nothing here has shown the expense
     // tables exist (migration 008), so the database might refuse it.
     const dialog = await pickBackup(page, JSON.stringify({ ...backup, settings: { ...(backup.settings as object), expenseCurrency: 'EUR' } }))
-    await expect(dialog.locator('.restore-expenses')).toHaveText('This backup also holds 2 expenses, 1 card and 1 budget. This version can’t restore them yet; they stay in the file.')
+    await expect(dialog.locator('.restore-expenses')).toHaveText('This backup also holds 2 expenses, 1 card, 1 budget. They can be restored once your expenses have loaded on this device.')
     await expect(dialog.locator('.restore-settings')).toHaveCount(0)
     await expect(dialog.locator('.imp-nothing')).toHaveText('Nothing to restore: everything in it is already here.')
   })

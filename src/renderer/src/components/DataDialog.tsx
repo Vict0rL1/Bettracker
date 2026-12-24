@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react'
 import type { BankrollMove, Bet, BetInput, OddsFormat, Settings } from '../../../shared/types'
 import type { ImportBatch } from '../data/imports'
-import type { ExpensesHere } from '../lib/restoreExpenses'
+import { needsRepeats, type ExpensesHere } from '../lib/restoreExpenses'
 import { expensesHeld, readBackup, planRestore, type Backup, type BadEntry, type RestorePlan } from '../lib/backup'
 import { batchStatus, type BatchLive, type BatchStatus, type PartStatus, type RecoveryAction, type SettingsStatus } from '../lib/batchStatus'
 import { refusalText } from '../lib/betForm'
@@ -563,7 +563,7 @@ export default function DataDialog(props: Props) {
         {!plan.expenses && held.expenses + held.cards + held.budgets > 0 && (
           // What is here of them is not known on this device yet: nothing to compare them with.
           <p className="draft-note restore-expenses" role="note">
-            {t('backup.expensesHeld', { items: expenseItems(held) })}
+            {t(expensesHere && needsRepeats(backup, expensesHere) ? 'backup.expensesNeed010' : 'backup.expensesHeld', { items: expenseItems(held) })}
           </p>
         )}
         {otherCurrency && (

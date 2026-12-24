@@ -36,6 +36,9 @@ export function stableUuid(text: string): string {
   return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`
 }
 
+/** Whether an id was made by stableUuid (a random one has version 4). */
+export const isStableId = (id: string): boolean => id[14] === '8'
+
 /**
  * The id of a user's budget for (scope, target): two devices setting the same
  * budget write the same row (migration 008's one-per-target key). The user id

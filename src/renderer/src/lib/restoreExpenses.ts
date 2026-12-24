@@ -8,7 +8,7 @@ export interface ExpensesHere {
   expenses: readonly Expense[]
   cards: readonly ExpenseCard[]
   budgets: readonly ExpenseBudget[]
-  /** The database has migration 010: without it a series can't be written, so its expenses come back as plain ones. */
+  /** The database has migration 010: without it a series can't be written (see needsRepeats). */
   repeats: boolean
 }
 
@@ -33,6 +33,12 @@ export interface ExpensesPlan {
   /** The ids in the file of what it adds, for the plan's signature (another account's copies get new ids each time). */
   sources: string[]
 }
+
+/**
+ * The backup has expenses that repeat and this database can't hold them yet (migration 010): none of its expenses are
+ * restored until it can. Put back without their series, a second restore would find them here and never mend it.
+ */
+export const needsRepeats = (backup: Backup, here: ExpensesHere): boolean => !here.repeats && (backup.expenses ?? []).some((e) => e.repeats || e.repeatOf !== null)
 
 const cardKey = (c: ExpenseCard): string => `${c.name.trim().toLowerCase()}|${c.last4}|${c.kind}`
 
@@ -70,7 +76,7 @@ export function planExpenses(backup: Backup, here: ExpensesHere, userId: string,
   }
   for (const e of fresh) {
     const repeatOf = e.repeatOf === null ? null : other ? (expenseIds.get(e.repeatOf) ?? null) : e.repeatOf
-    add(plan.expenses, { ...e, id: expenseIds.get(e.id) as string, cardId: cardOf(e.cardId), ...(here.repeats ? { repeatOf } : { repeats: false, repeatOf: null }) }, e.id)
+    add(plan.expenses, { ...e, id: expenseIds.get(e.id) as string, cardId: cardOf(e.cardId), repeatOf }, e.id)
   }
 
   // One per thing it limits: by that, never by id (a budget here may have come from an older id).
@@ -105,7 +111,10 @@ export function restoredExpenses(
   return { expenses: count(added.expenses, here.expenses), cards: count(added.cards, here.cards), budgets: count(added.budgets, here.budgets), waiting }
 }
 
-/** What a restore's Undo takes back: the rows it added that still carry its stamp; one changed since stays (`changed`). */
+/**
+ * What a restore's Undo takes back: the rows it added that still carry its stamp. One changed since stays, and so does
+ * a card an expense that stays was paid with (`changed` counts both).
+ */
 export function undoExpenses(
   added: { stamp: string; expenses: readonly string[]; cards: readonly string[]; budgets: readonly string[] } | undefined,
   here: ExpensesHere | null
@@ -118,6 +127,11 @@ export function undoExpenses(
     changed += found.length - same.length
     return same
   }
-  const gone = { expenses: mine(here?.expenses, added?.expenses), cards: mine(here?.cards, added?.cards), budgets: mine(here?.budgets, added?.budgets) }
-  return { gone, changed }
+  const expenses = mine(here?.expenses, added?.expenses)
+  const going = new Set(expenses.map((e) => e.id))
+  const used = new Set((here?.expenses ?? []).filter((e) => !going.has(e.id)).map((e) => e.cardId))
+  const cards = mine(here?.cards, added?.cards)
+  const unused = cards.filter((c) => !used.has(c.id))
+  changed += cards.length - unused.length
+  return { gone: { expenses, cards: unused, budgets: mine(here?.budgets, added?.budgets) }, changed }
 }

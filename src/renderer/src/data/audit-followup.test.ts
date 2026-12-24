@@ -364,7 +364,7 @@ describe('restore result: what is known, never more', () => {
     expect(st.bets).toMatchObject({ state: 'done', made: 2, present: 1 })
     expect(st.moves).toMatchObject({ state: 'done', made: 1, present: 0 })
     expect(st.settings.state).toBe('done')
-    expect(st.skipped).toEqual({ bets: 2, moves: 0, duplicates: 1 })
+    expect(st.skipped).toEqual({ bets: 2, moves: 0, duplicates: 1, expenses: 0 })
     expect(st.complete).toBe(true)
   })
 

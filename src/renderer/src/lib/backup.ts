@@ -12,7 +12,7 @@ import {
   type SettingsPatch
 } from '../../../shared/types'
 import { duplicateKey } from './importPlan'
-import { planExpenses, type ExpensesHere, type ExpensesPlan } from './restoreExpenses'
+import { needsRepeats, planExpenses, type ExpensesHere, type ExpensesPlan } from './restoreExpenses'
 import type { StringKey } from './strings'
 import { InputError, MAX_AMOUNT, normalizeBudget, normalizeCard, normalizeExpense, normalizeInput, normalizeMove, round2 } from './validate'
 
@@ -389,7 +389,7 @@ export interface RestorePlan {
   changedMoves: number
   settingsDiffer: boolean
   settings: SettingsPatch
-  /** The expenses, cards and budgets; null when the file has none, or what is here of them is not known (see `here.expenses`). */
+  /** The expenses, cards and budgets; null when the file has none, what is here of them is not known (see `here.expenses`), or migration 010 is missing for them (needsRepeats). */
   expenses: ExpensesPlan | null
   /**
    * What the plan would do, the same whenever it is made from the same data:
@@ -442,7 +442,7 @@ export function planRestore(
     changedMoves: 0,
     settingsDiffer: false,
     settings: backup.settings,
-    expenses: here.expenses && Object.values(expensesHeld(backup)).some((n) => n > 0) ? planExpenses(backup, here.expenses, here.userId, newId) : null,
+    expenses: here.expenses && !needsRepeats(backup, here.expenses) && Object.values(expensesHeld(backup)).some((n) => n > 0) ? planExpenses(backup, here.expenses, here.userId, newId) : null,
     signature: ''
   }
   // Where each planned row comes from in the backup, for the signature.

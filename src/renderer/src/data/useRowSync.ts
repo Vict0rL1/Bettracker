@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { isStableId } from '../lib/stableId'
 import { newId } from '../lib/uuid'
 import { MAX_READS, REREAD_MS, sharedLog } from './confirmed'
 import { afterFailedRead, backoff, confirmedLog, foldApplied, migrationNotice, retryPlan, sharedMigrationNotice, syncStatus, type DrainResult, type SharedMigrationNotice, type SyncStatus } from './drain'
@@ -302,8 +303,8 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
         send: (op) => table.send(op, userId),
         applied: async (op, row, superseded) => {
           if (userRef.current !== userId) return
-          // An edit that lost, or a budget set again but let go by 007 (see answerNotice).
-          const notice = answerNotice(op, row, superseded, spec.stableIds === true)
+          // An edit that lost, or a budget (or a month's occurrence) added again but let go by 007 (see answerNotice).
+          const notice = answerNotice(op, row, superseded, spec.stableIds === true || (op.kind === 'add' && isStableId(op.id)))
           if (notice) onNoticeRef.current?.(notice)
           // A request went through: the table is there. The banner and the
           // editors waiting on 008 clear at once.
@@ -514,7 +515,7 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
   const restore = useCallback(async (row: T): Promise<boolean> => mutate(restoreOp(spec, row, newId)), [spec, mutate])
 
   const restoreMany = useCallback(
-    async (list: readonly T[], stamp: string): Promise<boolean> => mutateMany(list.map((row) => restoreOp(spec, row, newId, undefined, stamp))),
+    async (list: readonly T[], stamp: string): Promise<boolean> => mutateMany(list.map((row) => ({ ...restoreOp(spec, row, newId, undefined, stamp), keep: true as const }))),
     [spec, mutateMany]
   )
 

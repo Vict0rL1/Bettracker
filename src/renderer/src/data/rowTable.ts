@@ -45,7 +45,7 @@ export interface RowTable<T extends RowBase, I> {
   readonly spec: RowTableSpec<T, I>
   fetchAll: (asUser?: string) => Promise<T[]>
   /** `createdAt` defaults to `stamp`; `send` passes the op's queuedAt (the optimistic row's createdAt). */
-  add: (input: I, id: string, stamp: string, asUser?: string, createdAt?: string) => Promise<T | null>
+  add: (input: I, id: string, stamp: string, asUser?: string, createdAt?: string, keep?: boolean) => Promise<T | null>
   update: (id: string, input: I, editedAt: string) => Promise<T | null>
   remove: (id: string, ifStamp?: string) => Promise<T | null>
   send: (op: PendingOp<I>, asUser?: string) => Promise<T | null>
@@ -84,9 +84,11 @@ export function createRowTable<T extends RowBase, I>(spec: RowTableSpec<T, I>): 
    * device time of its content (insertStamp), written as `updated_at`; the
    * device's `created_at` keeps the order of cards (and so their chart inks)
    * the same before and after an offline add syncs. Never an upsert: that
-   * could overwrite a newer edit made elsewhere.
+   * could overwrite a newer edit made elsewhere. With `keep` (a backup's
+   * row), what is there already stays as it is, however old: a restore only
+   * adds.
    */
-  async function add(input: I, id: string, stamp: string, asUser?: string, createdAt?: string): Promise<T | null> {
+  async function add(input: I, id: string, stamp: string, asUser?: string, createdAt?: string, keep = false): Promise<T | null> {
     const clean = spec.normalize(input) // throws before any request
     const user_id = await signedInUserId(asUser)
     const { data, error, status } = await from()
@@ -100,7 +102,7 @@ export function createRowTable<T extends RowBase, I>(spec: RowTableSpec<T, I>): 
           // update. A resend of this very add finds its own stamp and adopts
           // it; two devices (or tabs) setting the same budget meet on one row
           // holding the later value.
-          if (Date.parse(String(there.updated_at)) < Date.parse(stamp)) {
+          if (!keep && Date.parse(String(there.updated_at)) < Date.parse(stamp)) {
             const later = await from()
               .update({ ...spec.toColumns(clean), updated_at: stamp })
               .eq('id', String(there.id))
@@ -153,7 +155,7 @@ export function createRowTable<T extends RowBase, I>(spec: RowTableSpec<T, I>): 
   async function send(op: PendingOp<I>, asUser?: string): Promise<T | null> {
     // As sendOp: without a session (or `asUser`'s) it waits for the next sign-in.
     await signedInUserId(asUser)
-    if (op.kind === 'add') return add(op.input, op.id, insertStamp(op), asUser, op.queuedAt)
+    if (op.kind === 'add') return add(op.input, op.id, insertStamp(op), asUser, op.queuedAt, op.keep === true)
     if (op.kind === 'update') return update(op.id, op.input, op.editedAt)
     if (op.kind === 'delete') return remove(op.id, op.ifStamp)
     throw new Error(`${spec.table} rows are never imported`)

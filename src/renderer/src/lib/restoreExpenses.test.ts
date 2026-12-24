@@ -91,10 +91,6 @@ describe('planExpenses — this account’s backup', () => {
     expect(plan.expenses[0].cardId).toBe(id(5))
   })
 
-  it('without migration 010 the expenses come back as plain ones, so no write names its columns', () => {
-    const plan = planExpenses(backup, { ...none, repeats: false }, ME, newId)
-    expect(plan.expenses.every((e) => !e.repeats && e.repeatOf === null)).toBe(true)
-  })
 })
 
 describe('planExpenses — another account’s backup', () => {
@@ -148,6 +144,12 @@ describe('planRestore with expenses', () => {
     expect(planRestore(file({}), { ...here, expenses: none }, newId).expenses).toBeNull()
   })
 
+  it('holds them all when some repeat and migration 010 has not run: never put back without their series', () => {
+    const plain = { ...none, repeats: false }
+    expect(planRestore(file({ expenses: [spent(10), spent(11, { repeats: true })] }), { ...here, expenses: plain }, newId).expenses).toBeNull()
+    expect(planRestore(backup, { ...here, expenses: plain }, newId).expenses?.expenses).toHaveLength(1)
+  })
+
   it('its signature follows them: a change here during the review is a new plan', () => {
     const before = planRestore(backup, { ...here, expenses: none }, newId).signature
     expect(planRestore(backup, { ...here, expenses: none }, newId).signature).toBe(before)
@@ -179,6 +181,11 @@ describe('what a restore added, later', () => {
     expect(gone.expenses.map((e) => e.id)).toEqual([id(10), id(11)])
     expect(gone.cards.map((c) => c.id)).toEqual([id(1)])
     expect(changed).toBe(1)
+    // An expense added since was paid with the card it brought back: the card stays.
+    const used = undoExpenses(added, { ...here, expenses: [...here.expenses, spent(50, { cardId: id(1) })] })
+    expect([used.gone.cards, used.changed]).toEqual([[], 2])
+    // One of its own, going too, doesn't hold it.
+    expect(undoExpenses(added, { ...here, expenses: [spent(10, { cardId: id(1), updatedAt: stamp })] }).gone.cards).toHaveLength(1)
     expect(undoExpenses(undefined, here)).toEqual({ gone: { expenses: [], cards: [], budgets: [] }, changed: 0 })
   })
 })

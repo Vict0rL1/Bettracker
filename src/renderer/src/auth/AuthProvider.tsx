@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { AUTH_STORAGE_KEY, openedForRecovery, supabase } from '../lib/supabase'
+import { AUTH_STORAGE_KEY, openedForRecovery, SIGNING_OUT_KEY, supabase } from '../lib/supabase'
 import { forgetDrafts } from '../data/drafts'
 import { forgetImports } from '../data/imports'
 import { clearUserData, loadLastUser, markSignedIn, saveLastUser, signedOutElsewhere, type OfflineUser } from '../data/offline'
@@ -40,12 +40,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Who signed in on this device last, for offline boots (see saveLastUser).
   const [lastUser, setLastUser] = useState<OfflineUser | null>(loadLastUser)
   const [recovering, setRecovering] = useState(openedForRecovery)
+  // From the tap on Sign out until Supabase has done it.
+  const signingOut = useRef(false)
 
   useEffect(() => {
     let active = true
     // Signed in (again): this user's data is stored once more, before
     // anything renders for them (see clearUserData).
     const take = (next: Session | null): void => {
+      // A renewal that was on its way when the user signed out: its session is not theirs any more.
+      if (next && signingOut.current) return
       if (next?.user) markSignedIn(next.user.id)
       setSession(next)
       setLoading(false)
@@ -134,24 +138,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Signing out removes this device's copy of the data (cache + queued
         // changes) — anything already synced stays safe in the cloud.
         const uid = session?.user?.id ?? lastUser?.id
+        signingOut.current = true
+        try {
+          localStorage.setItem(SIGNING_OUT_KEY, '1')
+        } catch {
+          // storage unavailable: nothing is kept for a next start either
+        }
         if (uid) {
           clearUserData(uid)
           forgetDrafts(uid)
           forgetImports(uid)
         }
+        // Out of the app at once, not when Supabase answers: that can take many seconds (offline, or behind a
+        // renewal on its way), and what was added meanwhile would be stored nowhere.
         setLastUser(null)
         setRecovering(false)
+        setSession(null)
         try {
           await supabase.auth.signOut()
         } catch {
           // Offline sign-out: the server call failed, clear locally anyway.
+        } finally {
+          signingOut.current = false
         }
         try {
           localStorage.removeItem(AUTH_STORAGE_KEY)
+          localStorage.removeItem(SIGNING_OUT_KEY)
         } catch {
           // storage unavailable — nothing more to clear
         }
-        setSession(null)
       },
       recovering,
       async resetPassword(email) {
