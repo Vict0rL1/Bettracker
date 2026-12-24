@@ -62,7 +62,7 @@ export function t(key: StringKey, vars?: Vars): string {
 }
 
 /** The nouns `tn` counts: each has a `_one` and an `_other` key in both dictionaries. */
-export type CountedNoun = 'bet' | 'day' | 'line' | 'freeBet' | 'change' | 'move' | 'expense' | 'card' | 'budget' | 'pending' | 'winningDay' | 'losingDay'
+export type CountedNoun = 'bet' | 'day' | 'line' | 'freeBet' | 'change' | 'move' | 'expense' | 'card' | 'budget' | 'pending' | 'void' | 'winningDay' | 'losingDay'
 
 /**
  * A counted noun: `tn('bet', 3)` → "3 bets" / "3 apuestas". Both languages

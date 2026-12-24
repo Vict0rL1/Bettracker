@@ -33,6 +33,8 @@ export type { SyncStatus }
 export interface BetSync {
   /** Server rows with queued local changes applied; null until first load. */
   bets: Bet[] | null
+  /** The whole list is known: a cache, or a read that went through. False while `bets` holds only what this device queued. */
+  loaded: boolean
   status: SyncStatus
   /** Rows waiting to reach the server (not bets awaiting settlement). */
   queuedCount: number
@@ -692,6 +694,7 @@ export function useBetSync(
 
   return {
     bets,
+    loaded: server !== null,
     status,
     queuedCount,
     importing,

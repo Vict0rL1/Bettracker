@@ -185,6 +185,13 @@ describe.each(FIXTURES.map((f) => [f.pg, f] as const))('row table: %s', (pg, f) 
       expect(call('lte')?.args).toEqual(['updated_at', STAMP])
     })
 
+    it('a backup’s row gives way: on a duplicate id the row there stays as it is, however old', async () => {
+      state.replies = [{ data: null, error: DUP }, { data: f.row({ updated_at: OLD }), error: null }]
+      const op = { opId: 'o', kind: 'add', id: 'r1', input: f.input, queuedAt: OLD, editedAt: STAMP, keep: true } as PendingOp<unknown>
+      expect(await t.send(op)).toEqual(f.app({ updatedAt: OLD }))
+      expect(calls('update')).toHaveLength(0)
+    })
+
     it('…and when that update answers nothing (newer still by now), resolves with the row it read back', async () => {
       state.replies = [{ data: null, error: DUP }, { data: f.row({ updated_at: OLD }), error: null }, { data: null, error: null }]
       expect(await t.add(f.input, 'r1', STAMP)).toEqual(f.app({ updatedAt: OLD }))
@@ -326,6 +333,13 @@ describe('budgets: an add that meets the same budget under another id', () => {
       ['id', 'b-other']
     ])
     expect(call('update')?.args[0]).toEqual({ scope: 'total', target: '', monthly_limit: 250, updated_at: STAMP })
+  })
+
+  it('a backup’s budget leaves it as it is, however old', async () => {
+    state.replies = [{ data: null, error: DUP }, { data: null, error: null }, { data: { ...OTHER, updated_at: OLD }, error: null }]
+    const row = await budgetsTable.send({ opId: 'o', kind: 'add', id: 'b1', input, queuedAt: OLD, editedAt: STAMP, keep: true })
+    expect(row).toMatchObject({ id: OTHER.id, updatedAt: OLD })
+    expect(calls('update')).toHaveLength(0)
   })
 
   it('adopts it as it is when it is newer', async () => {

@@ -50,7 +50,7 @@ describe('settlePlan', () => {
   const settled = bet({ id: 's', amount: 10, stake: 10 })
 
   it('settles only pending bets, with the amount the stake and odds imply', () => {
-    const plan = settlePlan([withOdds, noOdds, settled], 'lost')
+    const plan = settlePlan([withOdds, noOdds, settled], 'lost', 'decimal')
     expect(plan.next.map((c) => [c.id, c.input.status, c.input.amount])).toEqual([
       ['p1', 'lost', -50],
       ['p2', 'lost', -20]
@@ -60,13 +60,13 @@ describe('settlePlan', () => {
   })
 
   it('skips a win whose profit cannot be worked out', () => {
-    const plan = settlePlan([withOdds, noOdds], 'won')
+    const plan = settlePlan([withOdds, noOdds], 'won', 'decimal')
     expect(plan.next.map((c) => [c.id, c.input.amount])).toEqual([['p1', 50]])
     expect(plan.skipped).toBe(1)
   })
 
   it('a push or void needs nothing', () => {
-    const plan = settlePlan([noOdds], 'void')
+    const plan = settlePlan([noOdds], 'void', 'decimal')
     expect(plan.next[0].input).toMatchObject({ status: 'void', amount: 0 })
   })
 })
@@ -75,7 +75,7 @@ describe('settlePlan and casino plays', () => {
   it('leaves a loss whose cost can’t be worked out (no stake, as a casino play may have) to settle one by one', () => {
     const noStake = bet({ id: 'c1', status: 'pending', sport: 'Casino', betType: 'Dice' })
     const wagered = bet({ id: 'c2', status: 'pending', stake: 10, sport: 'Casino', betType: 'Dice' })
-    const plan = settlePlan([noStake, wagered], 'lost')
+    const plan = settlePlan([noStake, wagered], 'lost', 'decimal')
     expect(plan.next.map((c) => [c.id, c.input.amount])).toEqual([['c2', -10]])
     expect(plan.skipped).toBe(1)
     for (const c of plan.next) expect(() => normalizeInput(c.input)).not.toThrow()
@@ -85,8 +85,8 @@ describe('settlePlan and casino plays', () => {
 describe('settlePlan and free bets', () => {
   it('leaves a free bet’s win alone (its profit can’t be worked out) and settles its loss at $0', () => {
     const free = bet({ status: 'pending', stake: 0, odds: 2 })
-    expect(settlePlan([free], 'won')).toMatchObject({ next: [], skipped: 1 })
-    const lost = settlePlan([free], 'lost')
+    expect(settlePlan([free], 'won', 'decimal')).toMatchObject({ next: [], skipped: 1 })
+    const lost = settlePlan([free], 'lost', 'decimal')
     expect(lost.next[0].input.status).toBe('lost')
     expect(lost.next[0].input.amount === 0).toBe(true)
     expect(normalizeInput(lost.next[0].input)).toMatchObject({ status: 'lost', amount: 0 })

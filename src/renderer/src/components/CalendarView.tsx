@@ -69,7 +69,7 @@ export default function CalendarView({ ym, dayMap, onDayClick }: Props) {
           const classes = ['cal-cell', kind, date === today ? 'is-today' : '', date > today ? 'is-future' : ''].filter(Boolean).join(' ')
           const heat = summary && date <= today && (kind === 'win' || kind === 'loss') ? heatOf(sizes, summary.total) : undefined
           return (
-            <button type="button" key={date} className={classes} data-heat={heat} title={parts.join(' · ')} onClick={() => onDayClick(date)}>
+            <button type="button" key={date} className={classes} aria-current={date === today ? 'date' : undefined} data-heat={heat} title={parts.join(' · ')} onClick={() => onDayClick(date)}>
               {/* The bet count stays in the title: a badge on every busy day would crowd a 46px cell. */}
               <span className="cal-top">
                 <span className="cal-day">{day}</span>

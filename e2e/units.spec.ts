@@ -76,6 +76,8 @@ test.describe('units', () => {
     const writes = await page.evaluate(() => Number(localStorage.getItem('e2e:writes') ?? 0))
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
+    // Anything it sent has gone by now: without this wait a write on its way was not counted.
+    await expect(page.locator('.sync-badge')).toHaveText('Synced')
     expect(await page.evaluate(() => Number(localStorage.getItem('e2e:writes') ?? 0))).toBe(writes)
     const row = await page.evaluate(() => JSON.parse(localStorage.getItem('e2e:settings') ?? '{}') as { loss_limit: number; unit_size: number })
     expect(row).toMatchObject({ loss_limit: 500, unit_size: 25 })

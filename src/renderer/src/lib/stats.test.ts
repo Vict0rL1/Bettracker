@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { bet } from '../test-utils'
 import {
   averageImplied,
-  averageStake,
   betWinLoss,
   bonusProfit,
   breakdown,
@@ -226,16 +225,6 @@ describe('bonusProfit', () => {
   })
 })
 
-describe('averageStake', () => {
-  it('averages only the bets that recorded one', () => {
-    expect(averageStake([bet({ stake: 100 }), bet({ stake: 50 }), bet({})])).toBe(75)
-  })
-
-  it('is null when no stake was ever recorded', () => {
-    expect(averageStake([bet({}), bet({})])).toBeNull()
-  })
-})
-
 describe('averageImplied', () => {
   it('averages 1/odds over decided bets with odds', () => {
     const r = averageImplied([bet({ amount: 1, odds: 2 }), bet({ amount: -1, odds: 4 }), bet({ amount: 1 }), bet({ status: 'pending', odds: 1.5 })])
@@ -425,6 +414,12 @@ describe('breakdown', () => {
     expect(rows[0].roi).toBeCloseTo(50)
     expect(rows[1].bets).toBe(1)
     expect(rows[1].pending).toBe(1)
+  })
+
+  it('counts the voids apart, so the record adds up to the bets', () => {
+    const [row] = breakdown([bet({ amount: 10, sport: 'NBA' }), bet({ amount: 0, sport: 'NBA' }), bet({ status: 'void', amount: 0, sport: 'NBA' })], 'sport')
+    expect([row.bets, row.wl, row.voids]).toEqual([3, { wins: 1, losses: 0, pushes: 1 }, 1])
+    expect(row.wl.wins + row.wl.losses + row.wl.pushes + row.voids).toBe(row.bets)
   })
 
   it('leaves untagged bets out entirely', () => {

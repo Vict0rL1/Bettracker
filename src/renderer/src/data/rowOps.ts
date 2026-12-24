@@ -37,10 +37,16 @@ export function addManyOps<I>(normalize: (input: I) => I, inputs: readonly I[], 
  * 007's tombstone of the delete lets it in. It keeps the time it was made
  * (`queuedAt`, which the insert writes as created_at, see rowTable.send), so
  * it comes back to its place: a card to its place among the cards, and so to
- * its ink, an expense to its place in its day.
+ * its ink, an expense to its place in its day. A backup's rows are restored
+ * the same way, all under one `stamp` (their Undo takes them back by it).
  */
-export function restoreOp<T extends RowBase, I>(spec: Pick<RowTableSpec<T, I>, 'normalize' | 'toInput'>, row: T, newId: () => string, now: Date = new Date()): RowAddOp<I> {
-  const stamp = readdStamp([row], now)
+export function restoreOp<T extends RowBase, I>(
+  spec: Pick<RowTableSpec<T, I>, 'normalize' | 'toInput'>,
+  row: T,
+  newId: () => string,
+  now: Date = new Date(),
+  stamp: string = readdStamp([row], now)
+): RowAddOp<I> {
   // A cached row without a readable createdAt: made now.
   const made = Number.isFinite(Date.parse(row.createdAt)) ? row.createdAt : stamp
   return { opId: newId(), kind: 'add', id: row.id, input: spec.normalize(spec.toInput(row)), queuedAt: made, editedAt: stamp }

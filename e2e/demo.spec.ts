@@ -108,7 +108,7 @@ test.describe('demo', () => {
     await page.context().setOffline(false)
 
     await expect(page.locator('.sync-badge')).toHaveText('Signed out · 1 queued')
-    await expect(page.locator('.signed-out-notice')).toContainText('1 change wait here')
+    await expect(page.locator('.signed-out-notice')).toContainText('Waiting here: 1 change.')
     await expect(page.locator('.history-card tbody tr')).toHaveCount(1)
     expect(await storedBets(page)).toBe(0)
 

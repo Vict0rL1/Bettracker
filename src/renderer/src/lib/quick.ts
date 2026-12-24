@@ -9,10 +9,10 @@ export interface QuickDefaults {
   betType: string
 }
 
-/** The bet logged most recently — by when it was logged, not its date. */
+/** The bet logged most recently — by when it was logged, not its date; of those logged together (an import), the latest by date. */
 export function lastLogged(bets: readonly Bet[]): Bet | null {
   let last: Bet | null = null
-  for (const b of bets) if (last === null || b.createdAt > last.createdAt) last = b
+  for (const b of bets) if (last === null || b.createdAt >= last.createdAt) last = b
   return last
 }
 

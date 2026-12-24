@@ -104,11 +104,13 @@ export function isMigrationNeededError(err: unknown): boolean {
 export const MIGRATION_HINT =
   'Your database is behind the app. Run the files in supabase/migrations/ that you have not run yet, in order, in your Supabase SQL editor. Until then your changes are kept on this device.'
 
-/** A request the database refused because it is missing a migration; its message is the hint. */
+/** A request the database refused because it is missing a migration; its message is the hint, `detail` what the database said. */
 export class MigrationNeededError extends Error {
-  constructor() {
+  readonly detail: string
+  constructor(detail = '') {
     super(MIGRATION_HINT)
     this.name = 'MigrationNeededError'
+    this.detail = detail
   }
 }
 
@@ -117,7 +119,7 @@ export class MigrationNeededError extends Error {
  * HTTP status (0 when the request never got an answer).
  */
 export function describeError(error: { message: string; code?: string }, status?: number): Error {
-  if (isMigrationNeededError(error.message)) return new MigrationNeededError()
+  if (isMigrationNeededError(error.message)) return new MigrationNeededError(error.message)
   return new SyncError(error.message, { status, code: error.code || undefined })
 }
 

@@ -147,14 +147,17 @@ const sameRefused = <I>(a: Refused<I>, b: Refused<I>): boolean => a.at === b.at 
 /**
  * A refused change that is only adds of batches since undone: sent again, it
  * would put back what the Undo took out (with no Undo left to offer). A change
- * with anything else in it (an edit of the user's) stays theirs to send.
+ * with anything else in it stays theirs to send: an edit of the user's, also
+ * one folded into the add itself (`editedAt`; a restored expense has one from
+ * the start, and `keep` until the user edits it).
  */
 export function onlyUndoneAdds<I>(ops: readonly PendingOp<I>[], undone: (batch: string) => boolean): boolean {
   return (
     ops.length > 0 &&
     ops.every((op) => {
       const of = batchOf(op)
-      return of !== null && !of.undo && undone(of.batch)
+      const editedByUser = op.kind === 'add' && op.editedAt !== undefined && op.keep !== true
+      return of !== null && !of.undo && undone(of.batch) && !editedByUser
     })
   )
 }

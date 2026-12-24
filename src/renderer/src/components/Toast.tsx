@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 
 export interface ToastAction {
   label: string
@@ -18,14 +18,23 @@ interface Props {
 }
 
 export default function Toast({ msg, onDone }: Props) {
+  // Being read or reached with the keyboard: it stays (its fade waits too, see .toast in index.css).
+  const [held, setHeld] = useState(false)
   useEffect(() => {
+    if (held) return
     const t = setTimeout(onDone, msg.action ? 8000 : 4200)
     return () => clearTimeout(t)
-  }, [msg, onDone])
+  }, [msg, onDone, held])
 
   return (
     // Announced by the live region it sits in (App.tsx), which outlives it.
-    <div className={`toast ${msg.kind}`}>
+    <div
+      className={`toast ${msg.kind}${held ? ' is-held' : ''}`}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && setHeld(true)}
+      onPointerLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)}
+      onBlur={() => setHeld(false)}
+    >
       <span className="toast-text">{msg.text}</span>
       {msg.action && (
         <button type="button" className="toast-action" onClick={msg.action.onClick}>

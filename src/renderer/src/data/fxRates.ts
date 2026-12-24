@@ -59,8 +59,12 @@ export interface RatesDeps {
 
 const GONE: RateOutcome = { ok: false, reason: 'unavailable' }
 
-/** A status that says "not this pair" rather than "not now": any 4xx but a timeout, a too-early or a rate limit. */
-const refusesPair = (status: number): boolean => status >= 400 && status <= 499 && status !== 408 && status !== 425 && status !== 429
+/**
+ * A status that says "not this pair" rather than "not now": no such rate, or a
+ * request it can't make sense of. A 401 or a 403 says nothing about a pair (a
+ * network in between, a service that wants a key from now on).
+ */
+const refusesPair = (status: number): boolean => status === 400 || status === 404 || status === 422
 
 /**
  * The rates as one object with its own session memory (the pairs the service

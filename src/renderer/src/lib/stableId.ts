@@ -1,4 +1,4 @@
-import type { BudgetScope } from '../../../shared/types'
+import type { BudgetScope, Expense, ExpenseInput } from '../../../shared/types'
 
 /**
  * A UUID-formatted id derived from `text` (cyrb128, public domain; version
@@ -36,6 +36,9 @@ export function stableUuid(text: string): string {
   return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`
 }
 
+/** Whether an id was made by stableUuid (a random one has version 4). */
+export const isStableId = (id: string): boolean => id[14] === '8'
+
 /**
  * The id of a user's budget for (scope, target): two devices setting the same
  * budget write the same row (migration 008's one-per-target key). The user id
@@ -45,3 +48,17 @@ export function stableUuid(text: string): string {
  */
 export const budgetId = (userId: string, scope: BudgetScope, target: string): string =>
   stableUuid(`expense-budget|${userId.toLowerCase()}|${scope}|${scope === 'card' ? target.toLowerCase() : target}`)
+
+/**
+ * The id of a repeating expense's occurrence in one month: the same on every
+ * device, so two that add this month's before they have synced meet on one
+ * row (the later edit wins, see rowTable's add) instead of leaving it twice.
+ * Null, so an id of its own, for any other expense and when a row here has
+ * that id already: that month's occurrence was moved to another date, or
+ * this one is one more on purpose. Frozen, like budgetId.
+ */
+export function occurrenceId(input: Pick<ExpenseInput, 'date' | 'repeatOf'>, rows: readonly Pick<Expense, 'id'>[]): string | null {
+  if (!input.repeatOf) return null
+  const id = stableUuid(`expense-repeat|${input.repeatOf.toLowerCase()}|${input.date.slice(0, 7)}`)
+  return rows.some((r) => r.id === id) ? null : id
+}

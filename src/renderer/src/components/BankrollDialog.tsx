@@ -424,7 +424,7 @@ export default function BankrollDialog({
                       <button
                         type="button"
                         className={`btn-icon danger ${confirmId === m.id ? 'confirming' : ''}`}
-                        aria-label={t(k === 'deposit' ? 'bank.deleteDepositAria' : 'bank.deleteWithdrawalAria', { date: humanDate(m.date) })}
+                        aria-label={confirmId === m.id ? t('common.clickAgain') : t(k === 'deposit' ? 'bank.deleteDepositAria' : 'bank.deleteWithdrawalAria', { date: humanDate(m.date) })}
                         title={confirmId === m.id ? t('common.clickAgain') : t('common.delete')}
                         onClick={() => handleDelete(m)}
                       >

@@ -15,10 +15,16 @@ describe('migration008 — what the three tables of 008 say together', () => {
 })
 
 describe('migration009 — the expenses wait for the columns of 009', () => {
-  const e = (tableReady: boolean, blocked: boolean) => ({ tableReady, blocked })
+  const missing = "Could not find the 'original_amount' column of 'expenses' in the schema cache"
+  const e = (tableReady: boolean, blocked: boolean, blockedDetail = missing) => ({ tableReady, blocked, blockedDetail })
 
   it('is known only from a refused write of a table that is there', () => {
     expect(migration009(e(true, true), false)).toBe(true)
+  })
+
+  it('is not named for a write refused for the columns of 010', () => {
+    expect(migration009(e(true, true, "Could not find the 'repeats' column of 'expenses' in the schema cache"), false)).toBe(false)
+    expect(migration009(e(true, true, 'column expenses.repeat_of does not exist'), false)).toBe(false)
   })
 
   it('says nothing while nothing waits, or while the table itself has not been seen', () => {

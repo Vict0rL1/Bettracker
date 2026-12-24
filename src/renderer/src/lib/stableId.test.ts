@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { budgetId, stableUuid } from './stableId'
+import { budgetId, stableUuid, occurrenceId } from './stableId'
 
 // The same as backup.ts's UUID check (and Postgres takes it as a uuid).
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -46,5 +46,25 @@ describe('budgetId', () => {
   it('reads the user id and a card id whatever their case', () => {
     expect(budgetId(USER.toUpperCase(), 'total', '')).toBe(budgetId(USER, 'total', ''))
     expect(budgetId(USER, 'card', CARD.toUpperCase())).toBe(budgetId(USER, 'card', CARD))
+  })
+})
+
+describe('occurrenceId', () => {
+  const T = 'aaaaaaaa-1111-4111-8111-111111111111'
+
+  it('is the same on every device for one template and month, whatever the day', () => {
+    const id = occurrenceId({ date: '2026-12-05', repeatOf: T }, [])
+    expect(id).toMatch(UUID)
+    expect(occurrenceId({ date: '2026-12-28', repeatOf: T.toUpperCase() }, [])).toBe(id)
+    // Pinned: two versions of the app must keep meeting on one row.
+    expect(id).toBe('f47acdda-6f9c-84f6-b7b5-c6bdd57b0f9f')
+    expect(occurrenceId({ date: '2027-01-05', repeatOf: T }, [])).not.toBe(id)
+  })
+
+  it('is none for an expense of its own, and none when a row has that id already', () => {
+    expect(occurrenceId({ date: '2026-12-05', repeatOf: null }, [])).toBeNull()
+    expect(occurrenceId({ date: '2026-12-05' }, [])).toBeNull()
+    const id = occurrenceId({ date: '2026-12-05', repeatOf: T }, [])!
+    expect(occurrenceId({ date: '2026-12-05', repeatOf: T }, [{ id }])).toBeNull()
   })
 })

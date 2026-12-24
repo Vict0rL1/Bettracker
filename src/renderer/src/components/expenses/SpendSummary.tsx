@@ -42,8 +42,9 @@ interface Props {
 export default function SpendSummary({ ym, month, versus, pace: p, budgets, cards, loaded, cardsLoaded, offline, today, onManageBudgets, activeCard, onShow }: Props) {
   const { t, tn } = useLang()
   const money = useMoney()
-  // Every card once "+n more" is pressed (this visit).
-  const [allCards, setAllCards] = useState(false)
+  // The month whose cards all show, once "+n more" is pressed: another month starts short again.
+  const [allFor, setAllFor] = useState<string | null>(null)
+  const allCards = allFor === `${ym.year}-${ym.month}`
 
   // Not loaded yet: a dash in each tile, never $0.00 as if it were real. The reason is said once, under the total.
   const waiting = loaded ? null : t(offline ? 'exp.offlineNotLoaded' : 'exp.loading')
@@ -172,7 +173,7 @@ export default function SpendSummary({ ym, month, versus, pace: p, budgets, card
             })}
             {more > 0 && (
               <li className="spend-card-more-item">
-                <button type="button" className="spend-card-more" onClick={() => setAllCards(true)}>
+                <button type="button" className="spend-card-more" onClick={() => setAllFor(`${ym.year}-${ym.month}`)}>
                   {t('spend.moreCards', { n: more })}
                 </button>
               </li>

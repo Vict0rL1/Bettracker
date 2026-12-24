@@ -69,15 +69,12 @@ test('Bets is the default and Expenses is remembered; the top bar keeps only the
   await expect(page.locator('.history-card')).toHaveCount(0)
   const bar = page.locator('.topbar-actions')
   await expect(bar.locator('button:visible')).toHaveCount(1)
-  await expect(page.locator('.add-expense-btn')).toHaveCount(0)
-  await expect(page.locator('.add-bet-btn')).toHaveCount(0)
   // The + button speaks for this view.
   const fab = page.locator('.fab')
   await expect(fab).toHaveAttribute('aria-label', 'Add expense')
   await expect(fab).toHaveAttribute('title', 'Add an expense (T): type it, or scan a receipt.')
   // The view's bar: the month, its currency and the arrows; no Scan receipt or Expense settings there any more.
   await expect(page.locator('.exp-bar button')).toHaveCount(2)
-  await expect(page.locator('.exp-scan-open, .exp-manage-btn')).toHaveCount(0)
 
   // T from the page (nothing focused): the expense sheet; Escape hands focus to the + button.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
@@ -667,8 +664,8 @@ test('before 008: only proof counts; expenses wait as Update needed, budgets and
   await logExpense(page, { amount: '4.50', category: 'coffee' })
   await expect(page.locator('.sync-badge')).toHaveText('Update needed · 1 queued')
   await expect(page.locator('.exp-row')).toHaveCount(1)
-  // Said once, for the three tables (expenses-sync.spec.ts: not again on a resume or a reconnect).
-  await expect(page.locator('.toast')).toContainText('Your database is behind the app')
+  // Said once, for the three tables (expenses-sync.spec.ts: not again on a resume or a reconnect), after the Undo's turn.
+  await expect(page.locator('.toast')).toContainText('Your database is behind the app', { timeout: 12_000 })
   await expect(page.locator('.toast')).toHaveCount(1)
   await openExpenseSettings(page)
   await expect(settings.locator('.expset-needs008')).toBeVisible()

@@ -21,12 +21,14 @@ describe('lossState', () => {
 
 describe('dismissing the banner', () => {
   it('is remembered per month and level', () => {
-    const key = dismissKey({ year: 2026, month: 9 }, 'near')
-    expect(key).toBe('2026-10:near')
+    const key = dismissKey({ year: 2026, month: 9 }, 'near', 250)
+    expect(key).toBe('2026-10:near:250')
     expect(loadLossDismissed()).toBeNull()
     saveLossDismissed(key)
     expect(loadLossDismissed()).toBe(key)
-    expect(dismissKey({ year: 2026, month: 9 }, 'over')).not.toBe(key)
-    expect(dismissKey({ year: 2026, month: 10 }, 'near')).not.toBe(key)
+    expect(dismissKey({ year: 2026, month: 9 }, 'over', 250)).not.toBe(key)
+    expect(dismissKey({ year: 2026, month: 10 }, 'near', 250)).not.toBe(key)
+    // Dismissed for another limit: raised since, the banner speaks again.
+    expect(dismissKey({ year: 2026, month: 9 }, 'near', 500)).not.toBe(key)
   })
 })

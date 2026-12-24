@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react'
 import type { BankrollMove, Bet, BetInput, OddsFormat, Settings } from '../../../shared/types'
 import type { ImportBatch } from '../data/imports'
+import { needsRepeats, type ExpensesHere } from '../lib/restoreExpenses'
 import { expensesHeld, readBackup, planRestore, type Backup, type BadEntry, type RestorePlan } from '../lib/backup'
 import { batchStatus, type BatchLive, type BatchStatus, type PartStatus, type RecoveryAction, type SettingsStatus } from '../lib/batchStatus'
 import { refusalText } from '../lib/betForm'
-import { parseBetsCsv, type ImportResult, type Rejection } from '../lib/csv'
-import { humanDate } from '../lib/dates'
+import { decodeText, parseBetsCsv, type ImportResult, type Rejection } from '../lib/csv'
+import { humanDate, localDate } from '../lib/dates'
 import { useLang } from '../lib/i18n'
 import { fingerprint, planImport, type ImportPlan, type PlannedRow } from '../lib/importPlan'
 import { useMoney } from '../lib/money'
@@ -51,17 +52,24 @@ interface Props {
   account: { id: string; email: string | null }
   oddsFormat: OddsFormat
   /**
-   * The deposits and withdrawals and the settings have loaded, and so have
+   * The bets, the deposits and withdrawals and the settings have loaded, and so have
    * the expenses, cards and budgets: a backup has them all.
    */
   backupReady: boolean
-  /** The deposits and withdrawals and the settings have loaded: a restore can tell what is here already. */
+  /**
+   * The bets have loaded, not only what this device queued: an import can tell
+   * its duplicates, and an export has them all.
+   */
+  betsReady: boolean
+  /** So have the deposits and withdrawals and the settings: a restore can tell what is here already. */
   restoreReady: boolean
   /**
    * The expenses' tables (migration 008) are known to work on this device, so
    * a restore may set the expenses currency (see planRestore).
    */
   currencyWritable: boolean
+  /** The expenses, cards and budgets here (null until all three have loaded): what a restore compares the backup's with. */
+  expensesHere: ExpensesHere | null
   batches: ImportBatch[]
   /** Imports still on their way, by their batch. */
   importing: ReadonlyMap<string, { done: number; total: number }>
@@ -211,8 +219,10 @@ export default function DataDialog(props: Props) {
     account,
     oddsFormat,
     backupReady,
+    betsReady,
     restoreReady,
     currencyWritable,
+    expensesHere,
     batches,
     importing,
     live,
@@ -294,15 +304,15 @@ export default function DataDialog(props: Props) {
         return plan.signature === cur.plan.signature ? cur : withImportPlan(cur, plan)
       }
       if (cur.kind === 'restore') {
-        const plan = planRestore(cur.backup, { userId: account.id, bets, moves, settings: settingsRef.current, currencyWritable }, newId)
+        const plan = planRestore(cur.backup, { userId: account.id, bets, moves, settings: settingsRef.current, currencyWritable, expenses: expensesHere }, newId)
         return plan.signature === cur.plan.signature ? cur : withRestorePlan(cur, plan)
       }
       return cur
     })
-  }, [bets, moves, settingsText, account.id, currencyWritable])
+  }, [bets, moves, settingsText, account.id, currencyWritable, expensesHere])
 
   const pickCsv = async (file: File): Promise<void> => {
-    const text = await file.text()
+    const text = decodeText(await file.arrayBuffer())
     const parsed = parseBetsCsv(text, oddsFormat)
     go({
       kind: 'import',
@@ -323,7 +333,7 @@ export default function DataDialog(props: Props) {
       go({ kind: 'restoreProblem', file: file.name, key: read.key, vars: read.vars })
       return
     }
-    const plan = planRestore(read.backup, { userId: account.id, bets, moves, settings, currencyWritable }, newId)
+    const plan = planRestore(read.backup, { userId: account.id, bets, moves, settings, currencyWritable, expenses: expensesHere }, newId)
     // The settings are offered, not imposed: replaced only when asked (see planRestore).
     go({ kind: 'restore', file: file.name, fingerprint: fingerprint(text), backup: read.backup, bad: read.bad, plan, keep: new Set(), changed: false })
   }
@@ -342,6 +352,8 @@ export default function DataDialog(props: Props) {
       setBusy(false)
     }
   }
+
+  const expenseItems = (n: { expenses: number; cards: number; budgets: number }): string => expenseCounts(n, tn)
 
   const rowLine = (r: PlannedRow): ReactElement => {
     const status = r.input.status ?? 'pending'
@@ -372,7 +384,7 @@ export default function DataDialog(props: Props) {
   )
 
   const batchState = (b: ImportBatch, st: BatchStatus): string => {
-    const states = b.undone ? [st.undo?.state ?? 'done'] : [st.bets.state, st.moves.state, st.settings.state]
+    const states = b.undone ? [st.undo?.state ?? 'done'] : [st.bets.state, st.moves.state, st.settings.state, ...(st.expenses.waiting > 0 ? ['waiting'] : [])]
     const going = importing.get(b.id)
     if (!b.undone && going && b.kind !== 'restore' && going.done > 0) return t('data.batchGoing', { done: going.done, total: going.total })
     if (states.some((x) => x === 'failed' || x === 'refused' || x === 'unknown' || x === 'held')) return t('data.batchIncomplete')
@@ -442,7 +454,7 @@ export default function DataDialog(props: Props) {
               <p className="draft-note imp-same" role="status">
                 {running
                   ? t('imp.sameFileRunning', { done: running.done, total: running.total })
-                  : t('imp.sameFileDone', { date: humanDate(earlier.at.slice(0, 10)), bets: tn('bet', earlier.ids.length) })}
+                  : t('imp.sameFileDone', { date: humanDate(localDate(earlier.at)), bets: tn('bet', earlier.ids.length) })}
               </p>
             )}
             <p className="imp-summary" aria-live="polite">
@@ -509,7 +521,11 @@ export default function DataDialog(props: Props) {
     const held = expensesHeld(backup)
     const keptDups = plan.duplicateSources.filter((src) => step.keep.has(src)).length
     const addBets = plan.newBets.length + keptDups
-    const nothing = addBets === 0 && plan.newMoves.length === 0 && !(replaceSettings && plan.settingsDiffer)
+    const added = plan.expenses && { expenses: plan.expenses.expenses.length, cards: plan.expenses.cards.length, budgets: plan.expenses.budgets.length }
+    const addsExpenses = added !== null && added.expenses + added.cards + added.budgets > 0
+    const nothing = addBets === 0 && plan.newMoves.length === 0 && !addsExpenses && !(replaceSettings && plan.settingsDiffer)
+    const from = backup.settings.expenseCurrency
+    const otherCurrency = added !== null && added.expenses + added.budgets > 0 && from !== undefined && from !== settings.expenseCurrency && !replaceSettings
     const confirmRestore = (): Promise<void> =>
       run(async () => {
         const out = await onRestore({ backup, plan, keepSources: [...step.keep], replaceSettings, file: step.file, fingerprint: step.fingerprint })
@@ -526,7 +542,7 @@ export default function DataDialog(props: Props) {
           {t('backup.restoreTitle', { file: step.file })}
         </h3>
         <p className="hint">
-          {t('backup.from', { email: backup.account.email ?? '—', date: backup.exportedAt ? humanDate(backup.exportedAt.slice(0, 10)) : '—' })}
+          {t('backup.from', { email: backup.account.email ?? '—', date: localDate(backup.exportedAt) ? humanDate(localDate(backup.exportedAt)) : '—' })}
         </p>
         {step.changed && (
           <p className="draft-note plan-changed" role="status">
@@ -547,11 +563,18 @@ export default function DataDialog(props: Props) {
           <li>{t('backup.movesNew', { n: plan.newMoves.length })}</li>
           {plan.sameMoves > 0 && <li>{t('backup.movesSame', { n: plan.sameMoves })}</li>}
           {plan.changedMoves > 0 && <li>{t('backup.movesChanged', { n: plan.changedMoves })}</li>}
+          {addsExpenses && <li>{t('backup.expensesNew', { items: expenseItems(added) })}</li>}
+          {plan.expenses && plan.expenses.same > 0 && <li>{t('backup.expensesSame', { n: plan.expenses.same })}</li>}
         </ul>
-        {held.expenses + held.cards + held.budgets > 0 && (
-          // Read and counted, never restored (nor counted as restored) by this version.
+        {!plan.expenses && held.expenses + held.cards + held.budgets > 0 && (
+          // What is here of them is not known on this device yet: nothing to compare them with.
           <p className="draft-note restore-expenses" role="note">
-            {t('backup.expensesHeld', { expenses: tn('expense', held.expenses), cards: tn('card', held.cards), budgets: tn('budget', held.budgets) })}
+            {t(expensesHere && needsRepeats(backup, expensesHere) ? 'backup.expensesNeed010' : 'backup.expensesHeld', { items: expenseItems(held) })}
+          </p>
+        )}
+        {otherCurrency && (
+          <p className="draft-note restore-currency" role="note">
+            {t('backup.expensesCurrency', { from, to: settings.expenseCurrency })}
           </p>
         )}
 
@@ -595,7 +618,7 @@ export default function DataDialog(props: Props) {
               className="imp-list imp-rejected"
               render={(b) => (
                 <li key={`${b.kind}${b.index}`}>
-                  <span className="imp-line">{t(b.kind === 'bet' ? 'backup.betN' : 'backup.moveN', { n: b.index })}</span> {t(b.key, b.vars)}
+                  <span className="imp-line">{t(`backup.${b.kind}N`, { n: b.index })}</span> {t(b.key, b.vars)}
                 </li>
               )}
             />
@@ -662,14 +685,19 @@ export default function DataDialog(props: Props) {
           <h3>{t('data.betsTitle')}</h3>
           <p className="hint">{t('data.betsHint')}</p>
           <div className="data-actions">
-            <button type="button" className="btn btn-ghost data-import" onClick={() => csvRef.current?.click()}>
+            <button type="button" className="btn btn-ghost data-import" disabled={!betsReady} aria-describedby={betsReady ? undefined : `${titleId}-wait-bets`} onClick={() => csvRef.current?.click()}>
               <UploadIcon /> {t('data.importCsv')}
             </button>
-            <button type="button" className="btn btn-ghost data-export" disabled={bets.length === 0} aria-describedby={bets.length === 0 ? `${titleId}-empty` : undefined} onClick={onExportCsv}>
+            <button type="button" className="btn btn-ghost data-export" disabled={!betsReady || bets.length === 0} aria-describedby={!betsReady ? `${titleId}-wait-bets` : bets.length === 0 ? `${titleId}-empty` : undefined} onClick={onExportCsv}>
               <DownloadIcon /> {t('data.exportCsv')}
             </button>
           </div>
-          {bets.length === 0 && (
+          {!betsReady && (
+            <p className="hint" id={`${titleId}-wait-bets`}>
+              {t('data.waitLoadBets')}
+            </p>
+          )}
+          {betsReady && bets.length === 0 && (
             <p className="hint" id={`${titleId}-empty`}>
               {t('header.exportEmpty')}
             </p>
@@ -719,8 +747,9 @@ export default function DataDialog(props: Props) {
                     <span className="data-batch-text">
                       <strong>{b.file}</strong>
                       <span className="hint">
-                        {humanDate(b.at.slice(0, 10))} · {tn('bet', b.ids.length)}
+                        {humanDate(localDate(b.at))} · {tn('bet', b.ids.length)}
                         {b.moveIds && b.moveIds.length > 0 ? ` · ${t('data.movesN', { n: b.moveIds.length })}` : ''}
+                        {b.restore?.expenses ? ` · ${expenseItems({ expenses: b.restore.expenses.expenses.length, cards: b.restore.expenses.cards.length, budgets: b.restore.expenses.budgets.length })}` : ''}
                         {b.restore?.settings ? ` · ${t('data.settingsOnly')}` : ''} · <span className="data-batch-state">{batchState(b, st)}</span>
                       </span>
                     </span>
@@ -897,7 +926,7 @@ function RestoreResult({
         {x}{' '}
       </span>
     ))
-  const states = [st.bets.state, st.moves.state, st.settings.state]
+  const states = [st.bets.state, st.moves.state, st.settings.state, ...(st.expenses.waiting > 0 ? ['waiting'] : [])]
   const overall = st.complete
     ? st.untracked > 0
       ? 'result.completeUntracked'
@@ -914,6 +943,7 @@ function RestoreResult({
         ? 'result.preparingAll'
         : 'result.pending'
   const undo = st.undo
+  const hereNow = st.expenses.here.expenses + st.expenses.here.cards + st.expenses.here.budgets
   const reason = st.settings.reason ?? batch.reason
   const recoverButtons = st.actions.length > 0 && (
     <div className="result-recover">
@@ -929,7 +959,7 @@ function RestoreResult({
       <h3 ref={headRef} tabIndex={-1}>
         {t(batch.kind === 'restore' ? 'result.title' : 'result.importTitle', { file: batch.file })}
       </h3>
-      <p className="hint">{humanDate(batch.at.slice(0, 10))}</p>
+      <p className="hint">{humanDate(localDate(batch.at))}</p>
       <dl className="result-parts" aria-live="polite">
         <div className={`result-part is-${st.bets.state}${st.bets.gap ? ' has-gap' : ''} result-bets`}>
           <dt>{t('result.betsLabel')}</dt>
@@ -945,6 +975,19 @@ function RestoreResult({
             <dd>
               {show(lines(st.moves, (n) => tn('move', n)))}
               {st.skipped.moves > 0 && <span className="result-line">{t('result.skipped', { n: st.skipped.moves })}</span>}
+            </dd>
+          </div>
+        )}
+        {(st.expenses.planned > 0 || st.skipped.expenses > 0) && (
+          <div className={`result-part is-${st.expenses.waiting > 0 ? 'waiting' : 'done'} result-expenses`}>
+            <dt>{t('result.expensesLabel')}</dt>
+            <dd>
+              {show([
+                st.expenses.planned === 0 ? t('result.none') : hereNow > 0 ? t('result.expensesAdded', { items: expenseCounts(st.expenses.here, tn) }) : '',
+                st.expenses.waiting > 0 ? t('result.expensesWaiting', { n: st.expenses.waiting }) : '',
+                st.expenses.gone > 0 ? t('result.expensesGone', { n: st.expenses.gone }) : '',
+                st.skipped.expenses > 0 ? t('result.skipped', { n: st.skipped.expenses }) : ''
+              ])}
             </dd>
           </div>
         )}
@@ -1016,6 +1059,11 @@ function RestoreResult({
       </footer>
     </div>
   )
+}
+
+/** "44 expenses, 2 cards": what there is of each, with none left out. */
+function expenseCounts(n: { expenses: number; cards: number; budgets: number }, tn: ReturnType<typeof useLang>['tn']): string {
+  return [n.expenses > 0 ? tn('expense', n.expenses) : '', n.cards > 0 ? tn('card', n.cards) : '', n.budgets > 0 ? tn('budget', n.budgets) : ''].filter(Boolean).join(', ')
 }
 
 /** The class names the recovery buttons had before (kept for what looks for them). */

@@ -209,18 +209,6 @@ export function bonusProfit(bets: readonly Bet[]): Bonus {
   return { profit: round2(profit), count }
 }
 
-/** Average stake across the bets that recorded one; null when there are none. */
-export function averageStake(bets: readonly Bet[]): number | null {
-  let sum = 0
-  let n = 0
-  for (const b of bets) {
-    if (b.stake === null) continue
-    sum += b.stake
-    n++
-  }
-  return n === 0 ? null : round2(sum / n)
-}
-
 export interface Implied {
   /** Mean implied probability, as a percentage. */
   avg: number
@@ -399,6 +387,8 @@ export interface BreakdownRow {
   pending: number
   profit: number
   wl: WinLoss
+  /** Voided bets among `bets`: neither won, lost nor pushed. */
+  voids: number
   /** ROI for this slice, or null when none of its bets qualifies. */
   roi: number | null
   staked: number
@@ -472,6 +462,7 @@ export function breakdown(bets: readonly Bet[], grouping: Grouping): BreakdownRo
         pending,
         profit: total(list),
         wl: betWinLoss(list),
+        voids: list.filter((b) => b.status === 'void').length,
         roi: r ? r.pct : null,
         staked: r ? r.staked : 0,
         roiBets: r ? r.counted : 0,
@@ -512,7 +503,6 @@ export interface Summary {
   bonus: Bonus
   implied: Implied | null
   clv: Clv | null
-  avgStake: number | null
   best: DaySummary | null
   worst: DaySummary | null
   series: BalancePoint[]
@@ -550,7 +540,6 @@ export function summarize(bets: readonly Bet[]): Summary {
     bonus: bonusProfit(bets),
     implied: averageImplied(bets),
     clv: averageClv(bets),
-    avgStake: averageStake(bets),
     best,
     worst,
     series,

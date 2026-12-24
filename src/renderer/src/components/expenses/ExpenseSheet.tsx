@@ -35,7 +35,7 @@ import CategoryIcon from './CategoryIcon'
 import { originLine } from './fxText'
 import ScanPanel, { useScan } from './ScanPanel'
 import ScanReview from './ScanReview'
-import { useDialog } from './useDialog'
+import { useDialog } from '../useDialog'
 import { useRates } from './useRates'
 
 export type ScanBlocked = 'offline' | 'signed_out' | 'loading' | null
@@ -68,7 +68,8 @@ export interface ExpenseSheetProps {
   startAt?: 'scan'
   extract: (image: PreparedImage, signal: AbortSignal) => Promise<ExtractOutcome>
   /** Resolve once queued; throw when refused (the sheet stays open, saying why). */
-  onAdd: (input: ExpenseInput) => Promise<void>
+  /** `series`: the template of the occurrence added, when its box was changed too (one change, one Undo). */
+  onAdd: (input: ExpenseInput, series?: { template: Expense; repeats: boolean }) => Promise<void>
   onUpdate: (id: string, input: ExpenseInput) => Promise<void>
   onDelete: (e: Expense) => Promise<void>
   onAddMany: (inputs: ExpenseInput[]) => Promise<void>
@@ -192,11 +193,6 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
     return () => {
       for (const tm of Object.values(all)) if (tm) clearTimeout(tm)
     }
-  }, [])
-
-  // "Add card" hands over to Expense settings: its code is fetched now, so the handover never shows an empty frame.
-  useEffect(() => {
-    void import('./ExpenseSettings')
   }, [])
 
   const scan = useScan(p.extract, (found) => {
@@ -339,9 +335,11 @@ export default function ExpenseSheet(p: ExpenseSheetProps) {
       // whether it repeats.
       const own = repeatsTouched ? repeats : (editing?.repeats ?? repeats)
       const input: ExpenseInput = !repeatsOn ? typed : seriesId !== null ? { ...typed, repeats: false, repeatOf: seriesId } : { ...typed, repeats: own, repeatOf: null }
-      if (editing) await p.onUpdate(editing.id, input)
-      else await p.onAdd(input)
-      if (repeatBox && template && repeatsTouched && template.repeats !== repeats) await p.onSetRepeats?.(template, repeats)
+      const series = repeatBox && template && repeatsTouched && template.repeats !== repeats ? { template, repeats } : undefined
+      if (editing) {
+        await p.onUpdate(editing.id, input)
+        if (series) await p.onSetRepeats?.(series.template, series.repeats)
+      } else await p.onAdd(input, series)
       p.onClose()
     } catch (err) {
       setRefusal(refusalText(err, t))

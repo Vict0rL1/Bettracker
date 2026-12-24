@@ -30,9 +30,11 @@ export type PendingOp<I = BetInput> = (
   /**
    * `editedAt`, when present, is the last edit folded into a not-yet-sent add.
    * `batch` names the import or restore it belongs to (see data/imports.ts),
-   * which hears what the server made of it.
+   * which hears what the server made of it. `keep`: a row put back from a
+   * backup; one the server has already (added or edited on another device,
+   * and not known here yet) stays as it is there (see rowTable's add).
    */
-  | { opId: string; kind: 'add'; id: string; input: I; queuedAt: string; editedAt?: string; batch?: string; sent?: true }
+  | { opId: string; kind: 'add'; id: string; input: I; queuedAt: string; editedAt?: string; batch?: string; keep?: true; sent?: true }
   /**
    * `editedAt` is when the user made the edit — the conflict key, see data/bets.ts.
    * `legacy` marks an edit queued by a version from before migration 003: its
@@ -599,7 +601,8 @@ export function enqueueOp<I = BetInput>(outbox: readonly PendingOp<I>[], op: Pen
     if (last && !last.sent && (last.kind === 'add' || last.kind === 'update')) {
       const next = [...outbox]
       // A legacy edit overtaken by a full one is a full edit from then on.
-      next[i] = last.kind === 'add' ? { ...last, input: op.input, editedAt: op.editedAt } : { ...last, input: op.input, editedAt: op.editedAt, legacy: undefined }
+      // An edit folded into a restored row is the user's own: it no longer gives way (see `keep`).
+      next[i] = last.kind === 'add' ? { ...last, input: op.input, editedAt: op.editedAt, keep: undefined } : { ...last, input: op.input, editedAt: op.editedAt, legacy: undefined }
       return next
     }
     return [...outbox, op]
@@ -635,7 +638,7 @@ export function enqueueOp<I = BetInput>(outbox: readonly PendingOp<I>[], op: Pen
 export function generationStart<I>(outbox: readonly PendingOp<I>[], id: string, stamp: string, batch?: string): number {
   for (let i = outbox.length - 1; i >= 0; i--) {
     const o = outbox[i]
-    if (o.kind === 'add' && o.id === id && o.queuedAt === stamp) return i
+    if (o.kind === 'add' && o.id === id && (o.queuedAt === stamp || insertStamp(o) === stamp)) return i
     if (o.kind === 'bulk-add' && o.queuedAt === stamp && (!batch || (o.batch ?? o.opId) === batch) && o.entries.some((e) => e.id === id)) return i
   }
   for (let i = outbox.length - 1; i >= 0; i--) {

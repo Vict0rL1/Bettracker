@@ -149,12 +149,12 @@ describe('bankrollSeries', () => {
     expect(series[1]).toEqual({ date: '2026-03-01', balance: 160, dayTotal: -40, moved: 200, funded: 200 })
   })
 
-  it('nets two opposite moves on one day into one point that moved 0 (as it is today: no dot for that day, the money put in unchanged)', () => {
+  it('nets two opposite moves on one day into one point that moved 0 and says so, the money put in unchanged', () => {
     const sameDay = [move({ date: '2026-03-01', amount: 200 }), move({ date: '2026-03-01', amount: -200 })]
     const series = bankrollSeries([bet({ date: '2026-03-01', amount: -40 })], sameDay, 1000)
     expect(series).toEqual([
       { date: '2026-02-28', balance: 1000, dayTotal: 0, moved: 0, funded: 1000, opening: true },
-      { date: '2026-03-01', balance: 960, dayTotal: -40, moved: 0, funded: 1000 }
+      { date: '2026-03-01', balance: 960, dayTotal: -40, moved: 0, evenMoves: true, funded: 1000 }
     ])
     // A deposit and a smaller withdrawal the same day keep their net.
     expect(bankrollSeries([], [move({ date: '2026-03-01', amount: 200 }), move({ date: '2026-03-01', amount: -50 })], 0)[1]).toMatchObject({ moved: 150, funded: 150 })

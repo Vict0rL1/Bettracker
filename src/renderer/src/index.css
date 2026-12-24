@@ -20,8 +20,6 @@
   --bg: #0e0f11;
   /* One flat card level: top and bottom are the same, so no gradient. */
   --card-solid: #16171a;
-  --card-top: #16171a;
-  --card-bottom: #16171a;
   /* Raised layers: modal, menu, toast, tooltip, bulk bar. */
   --surface-2: #1c1d21;
   /* The thumb of a segmented control. */
@@ -57,8 +55,6 @@
   --focus-ring: rgba(237, 237, 240, 0.1);
 
   --green: #4cc38a;
-  --green-dim: rgba(76, 195, 138, 0.1);
-  --green-dim-2: rgba(76, 195, 138, 0.16);
   --red: #f07a7d;
   --red-text: #f07a7d;
   --red-dim: rgba(240, 122, 125, 0.1);
@@ -112,16 +108,7 @@
   --r-lg: 12px;
   --r-xl: 16px;
   --r-full: 999px;
-  --radius: var(--r-lg);
   --radius-sm: var(--r-md);
-
-  --sp-1: 4px;
-  --sp-2: 8px;
-  --sp-3: 12px;
-  --sp-4: 16px;
-  --sp-5: 20px;
-  --sp-6: 24px;
-  --sp-8: 32px;
 
   /* 44px inside the phone block. */
   --control-h: 36px;
@@ -135,7 +122,6 @@
   --fs-2xl: 24px;
   /* The month figure no longer outranks the headline P/L. */
   --fs-big: clamp(24px, 2.2vw, 28px);
-  --fs-hero: var(--fs-big);
   --fs-display: clamp(32px, 3vw, 40px);
 
   --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -160,8 +146,6 @@
 
   --bg: #f7f7f8;
   --card-solid: #ffffff;
-  --card-top: #ffffff;
-  --card-bottom: #ffffff;
   --surface-2: #ffffff;
   --seg-active: #ffffff;
   --input-bg: #ffffff;
@@ -189,8 +173,6 @@
   --focus-ring: rgba(23, 24, 28, 0.08);
 
   --green: #0f7046;
-  --green-dim: rgba(15, 112, 70, 0.08);
-  --green-dim-2: rgba(15, 112, 70, 0.13);
   --red: #b8333a;
   --red-text: #b8333a;
   --red-dim: rgba(184, 51, 58, 0.08);
@@ -236,6 +218,19 @@ body {
    counted twice, an empty band above the header in the installed iPhone app. */
 body {
   padding: env(safe-area-inset-top) 0 0;
+}
+
+/* The page scrolls under the iPhone's clock and battery (the installed app
+   draws behind them): a strip keeps the text from running into them. Dark in
+   both themes, as iOS draws them in white here. 0px tall without a notch;
+   over the open menu, under the dialogs. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top);
+  background: #0e0f11;
+  z-index: 46;
 }
 
 /* cv05: an l with a tail, so l, I and 1 differ in odds and notes. Tabular
@@ -534,6 +529,10 @@ h2 {
   min-height: 28px;
   padding: 0 10px;
   font-size: var(--fs-sm);
+}
+
+.btn > svg {
+  flex-shrink: 0;
 }
 
 .boot {
@@ -2372,10 +2371,6 @@ tbody tr:last-child td {
   .modal-actions .spacer {
     display: none;
   }
-
-  .bd-list {
-    grid-template-columns: 1fr;
-  }
 }
 
 /* ---------- toast ---------- */
@@ -2413,6 +2408,11 @@ tbody tr:last-child td {
   animation:
     rise-in var(--dur-md) var(--ease-out),
     toast-out 180ms var(--ease-exit) 4020ms forwards;
+}
+
+/* Read with the mouse on it, or reached with the keyboard: it stays (Toast.tsx). */
+.toast.is-held {
+  animation-name: rise-in, none;
 }
 
 .toast:has(.toast-action) {
@@ -2462,8 +2462,9 @@ tbody tr:last-child td {
   white-space: nowrap;
 }
 
-.tag + .tag::before,
-.bet-meta > :not(.tag) + .tag::before {
+/* After the one before, not before the next: a line that wraps never starts with it. */
+.tag:has(+ .tag)::after,
+.bet-meta > :not(.tag):has(+ .tag)::after {
   content: '·';
   content: '·' / '';
   margin: 0 6px;
@@ -2563,7 +2564,7 @@ tbody tr:last-child td {
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: 0 24px;
 }
 
@@ -3340,6 +3341,11 @@ tr.is-pending td:first-child {
 .settings-sync {
   font-size: var(--fs-sm);
   color: var(--amber);
+}
+
+/* Nothing said: it leaves no gap beside Done (it stays, as a live region). */
+.settings-sync:empty {
+  margin-right: -8px;
 }
 
 /* ---- monthly loss limit banner ---- */
@@ -4190,8 +4196,15 @@ tr.is-pending td:first-child {
   padding: 10px 10px 10px 12px;
 }
 
-.hcard-sel {
-  margin-top: 2px;
+/* A 44px target around the box, without moving anything. */
+.hcard-pick {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: -10px -12px -14px;
+  cursor: pointer;
 }
 
 .hcard-toggle {
@@ -4483,16 +4496,6 @@ tr.is-pending td:first-child {
   font-size: var(--fs-sm);
 }
 
-.imp-choice {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.imp-choice label,
 .check-line {
   display: flex;
   align-items: center;
@@ -4501,7 +4504,6 @@ tr.is-pending td:first-child {
   cursor: pointer;
 }
 
-.imp-choice input,
 .check-line input {
   flex-shrink: 0;
 }
@@ -5158,6 +5160,20 @@ tr.is-pending td:first-child {
   }
 }
 
+/* ---------- a view that couldn't load ---------- */
+.part-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-2);
+}
+
+.part-failed p {
+  margin: 0;
+}
+
 /* ---------- first steps ---------- */
 .first-run {
   display: flex;
@@ -5704,6 +5720,8 @@ tr.is-pending td:first-child {
   height: 10px;
   border-radius: 2px;
   background: var(--swatch, var(--text));
+  /* The only thing that ties a card to its area: kept in a contrast theme. */
+  forced-color-adjust: none;
 }
 
 .legend-swatch.is-dashed {
@@ -7648,7 +7666,6 @@ tr.is-pending td:first-child {
     height: 20px;
   }
 
-  /* A card's own box is its whole target (no label around it). */
   input.hcard-sel,
   .hcards-all input {
     width: 22px;
@@ -7798,5 +7815,43 @@ tr.is-pending td:first-child {
 
   .bank-grid {
     grid-template-columns: 1fr;
+  }
+
+  /* Beside the day's number: at the bottom it sat on the amount, centred here. */
+  .cal-dot {
+    top: 4px;
+    right: 2px;
+    bottom: auto;
+  }
+
+  /* Both figures of the strip on one line, whatever their notes wrap to. */
+  .hero.key-stats > .key-card {
+    justify-content: flex-start;
+  }
+
+  .hero.key-stats > .key-card > .key-sub {
+    margin-top: auto;
+  }
+
+  /* The note goes under the amount here, so the amount starts where it does. */
+  .bank-modal .move-amt {
+    min-width: 0;
+    text-align: left;
+  }
+
+  /* The amount being checked is never cut: Refund goes under it when both don't fit. */
+  .exp-review-amount-row {
+    flex-wrap: wrap;
+  }
+
+  .exp-review-amount-row input {
+    min-width: 88px;
+  }
+
+  /* The cards' own spacing (.app) inside these two as well. */
+  .spend-grid,
+  .advanced,
+  .advanced-body {
+    gap: 12px;
   }
 }

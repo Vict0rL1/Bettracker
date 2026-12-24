@@ -151,7 +151,7 @@ describe('readBackup', () => {
     expect(odd.backup.expenses?.map((e) => e.id)).toEqual([expense(1).id])
   })
 
-  it('drops an expense whose original is only half there or makes no sense, like any other bad entry', () => {
+  it('leaves out, and lists, an expense whose original is only half there or makes no sense, like any other bad entry', () => {
     const usd = expense(4, { amount: 16.84, originalAmount: 12, originalCurrency: 'USD', fxRate: 1.4034 })
     const file = {
       ...full,
@@ -167,7 +167,7 @@ describe('readBackup', () => {
     }
     const read = readBackup(JSON.stringify(file))
     if (!read.ok) throw new Error(read.key)
-    expect(read.bad).toEqual([])
+    expect(read.bad.map((b) => [b.kind, b.index])).toEqual([2, 3, 4, 5, 6, 7].map((n) => ['expense', n]))
     expect(read.backup.expenses?.map((e) => e.id)).toEqual([usd.id])
   })
 
@@ -181,7 +181,7 @@ describe('readBackup', () => {
     expect(expensesHeld(read.backup)).toEqual({ expenses: 0, cards: 0, budgets: 0 })
   })
 
-  it('drops, without listing them, expenses, cards and budgets that fail the app’s checks', () => {
+  it('leaves out, and lists, expenses, cards and budgets that fail the app’s checks', () => {
     const [e1, e2, e3] = full.expenses as Expense[]
     const file = {
       ...full,
@@ -191,8 +191,12 @@ describe('readBackup', () => {
     }
     const read = readBackup(JSON.stringify(file))
     if (!read.ok) throw new Error(read.key)
-    // Only bets and moves are ever listed as entries that can't be restored.
-    expect(read.bad).toEqual([])
+    expect(read.bad.map((b) => `${b.kind} ${b.index}`)).toEqual([
+      ...[2, 3, 4, 5, 6, 7, 9].map((n) => `expense ${n}`),
+      ...[1, 2, 3].map((n) => `card ${n}`),
+      ...[1, 2, 3].map((n) => `budget ${n}`)
+    ])
+    expect(read.bad[3]).toMatchObject({ key: 'invalid.expenseCard' })
     // The second e1 is the same id again; the unknown category is filed as other.
     expect(read.backup.expenses?.map((e) => e.id)).toEqual([e1.id, e3.id])
     expect(read.backup.expenses?.[1]).toMatchObject({ category: 'other', merchant: 'Bar Uno' })
@@ -241,12 +245,13 @@ describe('planRestore', () => {
     expect(plan.sameBets).toBe(3)
   })
 
-  it('never restores the expenses, cards or budgets: the plan has no place for them', () => {
-    const plan = planRestore(full, { userId: ME, bets, moves: [move(1, 500)], settings: { ...settings, expenseCurrency: 'EUR' } }, newId)
-    expect(plan.newBets).toEqual([])
-    expect(plan.newMoves).toEqual([])
-    expect(plan.settingsDiffer).toBe(false)
-    expect(Object.keys(plan).filter((k) => /expense|card|budget/i.test(k))).toEqual([])
+  it('leaves the expenses, cards and budgets out until what is here of them is known; then they come back too', () => {
+    const here = { userId: ME, bets, moves: [move(1, 500)], settings: { ...settings, expenseCurrency: 'EUR' } }
+    const plan = planRestore(full, here, newId)
+    expect([plan.newBets, plan.newMoves, plan.settingsDiffer, plan.expenses]).toEqual([[], [], false, null])
+    // What they add is planned in lib/restoreExpenses.ts (and tested there).
+    const known = planRestore(full, { ...here, expenses: { expenses: [], cards: [], budgets: [], repeats: true } }, newId)
+    expect([known.expenses?.expenses.length, known.expenses?.cards.length, known.expenses?.budgets.length]).toEqual([3, 2, 2])
   })
 
   it('offers the expenses’ currency like any other setting, only when the backup has one', () => {

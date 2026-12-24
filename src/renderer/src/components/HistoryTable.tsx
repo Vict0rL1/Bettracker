@@ -8,9 +8,9 @@ import { useLang } from '../lib/i18n'
 import { useMoney } from '../lib/money'
 import { formatOdds } from '../lib/odds'
 import { inBounds, type Bounds } from '../lib/range'
-import { clvOf, returnPct, tagValues } from '../lib/stats'
+import { clvOf, groupKeyOf, returnPct, tagValues } from '../lib/stats'
 import { NARROW, useMedia } from '../lib/useMedia'
-import { suggestedAmount } from '../lib/validate'
+import { settledAmount } from '../lib/validate'
 import { toneOf } from './DayModal'
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, PencilIcon, TrashIcon } from './icons'
 
@@ -49,7 +49,7 @@ function compareNullable(a: number | null, b: number | null, dir: number): numbe
 }
 
 export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDay, onDelete, onSettle, onBulkRetag, onBulkSettle, onBulkDelete }: Props) {
-  const { t, tn } = useLang()
+  const { t, tn, lang } = useLang()
   const money = useMoney()
   const listId = useId()
   // On a phone: a list of compact cards instead of the wide table.
@@ -63,8 +63,8 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
   const [confirming, setConfirming] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<ResultFilter>('all')
-  const [sport, setSport] = useState('')
-  const [book, setBook] = useState('')
+  const [sportPicked, setSport] = useState('')
+  const [bookPicked, setBook] = useState('')
   const [page, setPage] = useState(0)
   const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Multi-select: ids survive filtering and paging; rows that vanish (deleted) just stop counting.
@@ -81,8 +81,12 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
     []
   )
 
-  const sports = useMemo(() => tagValues(bets, 'sport'), [bets])
+  // The casino plays are one sport however they were tagged, here as in the breakdown (groupKeyOf).
+  const sports = useMemo(() => [...new Set(bets.map((b) => groupKeyOf(b, 'sport')).filter((v) => v !== null))].sort((a, b) => a.localeCompare(b)), [bets])
   const books = useMemo(() => tagValues(bets, 'book'), [bets])
+  // A filter whose tag no bet has any more (retagged, deleted) is off: the box can only show "All".
+  const sport = sports.includes(sportPicked) ? sportPicked : ''
+  const book = books.includes(bookPicked) ? bookPicked : ''
   // The CLV column only earns its space once a closing price has been recorded.
   const hasClv = useMemo(() => bets.some((b) => b.closingOdds !== null), [bets])
 
@@ -91,12 +95,13 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
     return bets.filter((b) => {
       if (onlyRange && !inBounds(b.date, range.bounds)) return false
       if (result !== 'all' && b.status !== result) return false
-      if (sport && b.sport !== sport) return false
+      if (sport && groupKeyOf(b, 'sport') !== sport) return false
       if (book && b.book !== book) return false
-      if (q && !`${b.note} ${b.sport} ${b.book} ${b.betType} ${b.date}`.toLowerCase().includes(q)) return false
+      if (q && !`${b.note} ${b.sport} ${b.book} ${b.betType} ${b.date} ${humanDate(b.date)}`.toLowerCase().includes(q)) return false
       return true
     })
-  }, [bets, query, result, sport, book, onlyRange, range])
+    // The date as it is shown follows the language.
+  }, [bets, query, result, sport, book, onlyRange, range, lang])
 
   const sorted = useMemo(() => {
     const dir = sortDir === 'asc' ? 1 : -1
@@ -209,10 +214,10 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
   }
 
   const sortHeader = (key: SortKey, label: string, right = false) => (
-    <th className={right ? 'th-right' : undefined}>
+    <th className={right ? 'th-right' : undefined} aria-sort={sortKey === key ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}>
       <button type="button" className="th-sort" onClick={() => toggleSort(key)}>
         {label}
-        {arrow(key)}
+        <span aria-hidden="true">{arrow(key)}</span>
       </button>
     </th>
   )
@@ -228,7 +233,7 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
               <span className="scope-tag">{onlyRange ? range.name : t('scope.allDates')}</span>{' '}
             </>
           )}
-          <span className="hist-count">{hasFilters ? t('hist.countOf', { m: filtered.length, bets: tn('bet', bets.length) }) : tn('bet', bets.length)}</span>
+          <span className="hist-count" aria-live="polite">{hasFilters ? t('hist.countOf', { m: filtered.length, bets: tn('bet', bets.length) }) : tn('bet', bets.length)}</span>
         </span>
       </header>
 
@@ -312,7 +317,7 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
               </span>
               {pendingSelected > 0 && (
                 <span className="bulk-group settle" role="group" aria-label={t('hist.settleAs')}>
-                  <span className="bulk-label">{t('hist.settleAsN', { n: pendingSelected })}</span>
+                  <span className="bulk-label">{t('hist.settleAsN', { pending: tn('pending', pendingSelected) })}</span>
                   {SETTLE.map((s) => (
                     <button key={s} type="button" className={`settle-btn ${toneOf(s)}`} onClick={() => onBulkSettle(selectedIds, s as Exclude<BetStatus, 'pending'>)}>
                       {t(`status.${s}`)}
@@ -378,7 +383,10 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
                       return (
                         <li key={b.id} className={cardClass}>
                           <div className="hcard-main">
-                            <input type="checkbox" className="hcard-sel" aria-label={t('hist.selectRow', { date: when })} checked={selected.has(b.id)} onChange={() => toggleOne(b.id)} />
+                            {/* The label is the target: a finger needs more than the box itself. */}
+                            <label className="hcard-pick">
+                              <input type="checkbox" className="hcard-sel" aria-label={t('hist.selectRow', { date: when })} checked={selected.has(b.id)} onChange={() => toggleOne(b.id)} />
+                            </label>
                             <button type="button" className="hcard-toggle" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setOpen(expanded ? null : b.id)}>
                               <span className="hcard-top">
                                 <span className="hcard-date">{when}</span>
@@ -403,7 +411,7 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
                                   type="button"
                                   className={`settle-btn ${toneOf(s)}`}
                                   title={t('hist.markAs', { status: t(`statusWord.${s}`) })}
-                                  onClick={() => onSettle(b, s, suggestedAmount(s, b.stake, b.odds))}
+                                  onClick={() => onSettle(b, s, settledAmount(s, b, oddsFormat))}
                                 >
                                   {t(`status.${s}`)}
                                 </button>
@@ -556,7 +564,7 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
                                     type="button"
                                     className={`settle-btn ${toneOf(s)}`}
                                     title={t('hist.markAs', { status: t(`statusWord.${s}`) })}
-                                    onClick={() => onSettle(b, s, suggestedAmount(s, b.stake, b.odds))}
+                                    onClick={() => onSettle(b, s, settledAmount(s, b, oddsFormat))}
                                   >
                                     {t(`status.${s}`)}
                                   </button>
@@ -573,7 +581,7 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
                             <button
                               type="button"
                               className={`btn-icon danger ${confirming === b.id ? 'confirming' : ''}`}
-                              aria-label={t('hist.deleteAria', { date: b.date })}
+                              aria-label={confirming === b.id ? t('common.clickAgain') : t('hist.deleteAria', { date: when })}
                               title={confirming === b.id ? t('common.clickAgain') : t('common.delete')}
                               onClick={() => handleDeleteClick(b.id)}
                             >
@@ -590,7 +598,7 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
 
               {pageCount > 1 && (
                 <footer className="pager">
-                  <button type="button" className="nav-btn" aria-label={t('hist.prevPage')} disabled={safePage === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
+                  <button type="button" className="nav-btn" aria-label={t('hist.prevPage')} disabled={safePage === 0} onClick={() => setPage(Math.max(0, safePage - 1))}>
                     <ChevronLeftIcon />
                   </button>
                   <span className="pager-label">
@@ -601,7 +609,7 @@ export default function HistoryTable({ bets, oddsFormat, range, onEdit, onOpenDa
                     className="nav-btn"
                     aria-label={t('hist.nextPage')}
                     disabled={safePage >= pageCount - 1}
-                    onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
+                    onClick={() => setPage(Math.min(pageCount - 1, safePage + 1))}
                   >
                     <ChevronRightIcon />
                   </button>

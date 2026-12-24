@@ -101,7 +101,8 @@ export default function Breakdown({ bets, oddsFormat }: Props) {
                     {t('record.l')}
                     {r.wl.pushes > 0 ? `–${r.wl.pushes}${t('record.p')}` : ''}
                   </span>
-                  {r.pending > 0 ? t('bd.pending', { n: r.pending }) : ''}
+                  {r.voids > 0 ? ` · ${tn('void', r.voids)}` : ''}
+                  {r.pending > 0 ? ` · ${tn('pending', r.pending)}` : ''}
                 </span>
                 <span
                   className={r.roi === null ? '' : tone(r.roi)}

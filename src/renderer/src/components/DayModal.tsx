@@ -9,12 +9,13 @@ import { humanDate, todayStr } from '../lib/dates'
 import { fmtPctSigned } from '../lib/format'
 import { useLang } from '../lib/i18n'
 import { useMoney } from '../lib/money'
-import { formatOdds, ODDS_PLACEHOLDER, oddsInputMode, parseOdds } from '../lib/odds'
+import { formatOdds, ODDS_PLACEHOLDER, oddsInputMode, parseOdds, exactOdds } from '../lib/odds'
 import { clvOf, round2, total as sumTotal } from '../lib/stats'
-import { suggestedAmount } from '../lib/validate'
+import { settledAmount, suggestedAmount } from '../lib/validate'
 import FieldError, { describedBy } from './FieldError'
 import { CloseIcon, PencilIcon, PlusIcon, TrashIcon } from './icons'
 import StakeNote from './StakeNote'
+import { useDialog } from './useDialog'
 
 export interface TagSuggestions {
   sport: string[]
@@ -51,8 +52,6 @@ const SETTLE: readonly BetStatus[] = ['won', 'lost', 'push', 'void']
 /** CSS tone for a status (the stylesheet's older names, kept for the calendar's sake). */
 export const toneOf = (s: BetStatus): string => (s === 'won' ? 'win' : s === 'lost' ? 'loss' : s)
 
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 /** The form's boxes, as typed. */
 interface Fields {
@@ -108,7 +107,7 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
   /** A bet's boxes; `as` settles it (its result still to be worked out). */
   const fieldsOf = (b: Bet, as: BetStatus = b.status): Fields => {
     const settled = as === b.status && b.amount !== null
-    const hint = suggestedAmount(as, b.stake, b.odds)
+    const hint = settledAmount(as, b, oddsFormat)
     return {
       status: as,
       amount: settled ? (b.amount === 0 ? '' : String(Math.abs(b.amount as number))) : hint === null || hint === 0 ? '' : String(Math.abs(hint)),
@@ -122,17 +121,31 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
     }
   }
 
+  /** What a draft's status, stake and odds give as its amount, as the box would show it. */
+  const workedOut = (d: DayDraft, b: Bet | null): string => {
+    const odds = b?.odds != null && d.odds === formatOdds(b.odds, oddsFormat) ? b.odds : parseOdds(d.odds, oddsFormat)
+    const hint = suggestedAmount(d.status, moneyOf(d.stake), exactOdds(odds, oddsFormat))
+    return hint === null || hint === 0 ? '' : String(Math.abs(hint))
+  }
+
   /** The form for a new bet on this day, or for the edit of `b`: its draft when one was kept. */
   const targetFor = (b: Bet | null, as?: BetStatus): Target => {
     const baseline = b ? fieldsOf(b, as) : BLANK
     const draft = drafts.load(date, b?.id ?? null)
-    const fields = draft ? { ...fieldsOfDraft(draft), ...(as ? { status: as } : {}) } : baseline
+    // The bet got another result after the draft was typed (settled from another list, on another device): that one
+    // counts, never the one the draft still had. Any other change to it (retagged, say) leaves the draft's.
+    const settledSince = draft !== null && b !== null && (draft.was ? draft.was.status !== b.status || draft.was.amount !== b.amount : b.updatedAt > draft.savedAt)
+    const fields = draft
+      ? { ...fieldsOfDraft(draft), ...(settledSince ? { status: baseline.status, amount: baseline.amount } : {}), ...(as ? { status: as } : {}) }
+      : baseline
     return {
       editingId: b?.id ?? null,
       fields,
       baseline,
       restored: draft !== null,
-      amountTyped: draft ? draft.amount !== '' : b !== null && as === undefined && b.amount !== null
+      // A draft's amount that its own stake and odds give, for a result other than the bet's, was worked out, not typed
+      // (a casino play's result always is).
+      amountTyped: draft ? draft.amount !== '' && !(!isCasino(draft.sport) && draft.status !== baseline.status && draft.amount === workedOut(draft, b)) : b !== null && as === undefined && b.amount !== null
     }
   }
 
@@ -163,7 +176,6 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
   const coarse = (): boolean => Boolean(window.matchMedia?.('(pointer: coarse)').matches)
 
   useEffect(() => {
-    const previouslyFocused = document.activeElement as HTMLElement | null
     const timer = confirmTimer
     if (edit) {
       // Opened on one bet: its form, in view.
@@ -178,37 +190,11 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
     } else stakeRef.current?.focus({ preventScroll: true })
     return () => {
       if (timer.current) clearTimeout(timer.current)
-      // Send focus back where it came from so keyboard users aren't dumped at
-      // the top of the document when the dialog closes.
-      previouslyFocused?.focus?.()
     }
     // Only as it opens.
   }, [])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        onClose()
-        return
-      }
-      if (e.key !== 'Tab' || !dialogRef.current) return
-      const items = [...dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-        (el) => el.offsetParent !== null || el === document.activeElement
-      )
-      if (items.length === 0) return
-      const first = items[0]
-      const last = items[items.length - 1]
-      if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault()
-        first.focus()
-      } else if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault()
-        last.focus()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  useDialog(dialogRef, onClose)
 
   // What is typed is kept as a draft, filed by what the form is for; back as
   // it opened, there is nothing to keep.
@@ -217,10 +203,13 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
   const fileId = dayDraftId(date, editingId)
   const fieldsText = JSON.stringify(f)
   const baselineText = JSON.stringify(target.baseline)
+  const wasRef = useRef<DayDraft['was']>(undefined)
+  wasRef.current = edited && { status: edited.status, amount: edited.amount }
   useEffect(() => {
+    const was = wasRef.current
     const now = JSON.parse(fieldsText) as Fields
     const base = JSON.parse(baselineText) as Fields
-    draftsRef.current.save(fileId, sameFields(now, base) ? null : { savedAt: new Date().toISOString(), date, editingId, ...now })
+    draftsRef.current.save(fileId, sameFields(now, base) ? null : { savedAt: new Date().toISOString(), date, editingId, ...now, ...(was ? { was } : {}) })
   }, [fieldsText, baselineText, fileId, date, editingId])
 
   const dayTotal = sumTotal(bets)
@@ -229,6 +218,8 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
   /** An odds box read in the chosen format; untouched, the edited bet's exact price. */
   const oddsOf = (text: string, stored: number | null | undefined): number | null =>
     stored !== null && stored !== undefined && text === formatOdds(stored, oddsFormat) ? stored : parseOdds(text, oddsFormat)
+  /** The price a result is worked out from: the exact one its box stands for (see exactOdds). */
+  const priceOf = (text: string): number | null => exactOdds(oddsOf(text, edited?.odds), oddsFormat)
   const parsedStake = moneyOf(f.stake)
   const parsedOdds = oddsOf(f.odds, edited?.odds)
   const parsedClosing = oddsOf(f.closing, edited?.closingOdds)
@@ -239,8 +230,25 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
   const suggest = (patch: Partial<Fields>): Partial<Fields> => {
     if (target.amountTyped) return patch
     const next = { ...f, ...patch }
-    const hint = suggestedAmount(next.status, moneyOf(next.stake), oddsOf(next.odds, edited?.odds))
+    const hint = suggestedAmount(next.status, moneyOf(next.stake), priceOf(next.odds))
     return { ...patch, amount: hint === null || hint === 0 ? '' : String(Math.abs(hint)) }
+  }
+
+  /**
+   * Another result for the bet. What was won is not what would have been lost: an amount that came with the bet (not
+   * typed here) follows the result when stake and odds say it, and comes back with the bet's own. A bet without a stake
+   * keeps its amount: there is nothing to work another out from. So does a casino play: its result is typed, and what was
+   * wagered is not what was lost.
+   */
+  const pickStatus = (status: BetStatus): void => {
+    const own = target.baseline
+    if (editingId === null || own.amount === '' || isCasino(f.sport) || (target.amountTyped && f.amount !== own.amount)) {
+      set(suggest({ status }))
+      return
+    }
+    const hint = status === own.status ? null : suggestedAmount(status, moneyOf(f.stake), priceOf(f.odds))
+    const worked = hint !== null && hint !== 0
+    setTarget((x) => ({ ...x, amountTyped: !worked, fields: { ...x.fields, status, amount: worked ? String(Math.abs(hint)) : own.amount } }))
   }
 
   /** Switch the form to a new bet on this day, or to the edit of `b`. */
@@ -333,7 +341,7 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
 
   /** One tap from the list. Falls back to the form when the result can't be worked out. */
   const quickSettle = async (b: Bet, as: BetStatus): Promise<void> => {
-    const hint = suggestedAmount(as, b.stake, b.odds)
+    const hint = settledAmount(as, b, oddsFormat)
     // No odds, a free bet's win, a profit that rounds to $0.00: typed in the form.
     if (hint === null || (as === 'won' && hint === 0)) {
       startEdit(b, as)
@@ -343,6 +351,9 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
     setRefusal(null)
     try {
       await onUpdate(b.id, { ...toInput(b), status: as, amount: hint })
+      // Its form open below: the same result there, or saving it would take this one back.
+      const amount = hint === 0 ? '' : String(Math.abs(hint))
+      setTarget((x) => (x.editingId === b.id ? { ...x, amountTyped: true, fields: { ...x.fields, status: as, amount }, baseline: { ...x.baseline, status: as, amount } } : x))
     } catch (err) {
       setRefusal(refusalText(err, t))
     } finally {
@@ -373,7 +384,7 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
   const freeWin = f.status === 'won' && freeBet
   const amountLabel =
     f.status === 'won' ? (freeWin ? t('quick.promoProfit') : t('modal.profit')) : f.status === 'lost' ? t('modal.amountLost') : t('modal.result')
-  const wonHint = suggestedAmount('won', parsedStake, parsedOdds)
+  const wonHint = suggestedAmount('won', parsedStake, priceOf(f.odds))
   const hint =
     // A casino play's result is typed, net: no odds to work it out from.
     casino && (f.status === 'won' || f.status === 'lost') && !freeBet
@@ -470,7 +481,7 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
                       <button
                         type="button"
                         className={`btn-icon danger ${confirmId === b.id ? 'confirming' : ''}`}
-                        aria-label={t('modal.deleteBet')}
+                        aria-label={confirmId === b.id ? t('common.clickAgain') : t('modal.deleteBet')}
                         title={confirmId === b.id ? t('common.clickAgain') : t('common.delete')}
                         onClick={() => handleDelete(b.id)}
                       >
@@ -512,7 +523,7 @@ export default function DayModal({ date, bets, edit, oddsFormat, suggestions, ba
                 key={s}
                 className={`seg-btn ${toneOf(s)} ${f.status === s ? 'active' : ''}`}
                 aria-pressed={f.status === s}
-                onClick={() => set(suggest({ status: s }))}
+                onClick={() => pickStatus(s)}
               >
                 {t(`status.${s}`)}
               </button>

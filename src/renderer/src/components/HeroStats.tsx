@@ -1,7 +1,7 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
 import type { Bet } from '../../../shared/types'
 import type { Bankroll } from '../lib/bankroll'
-import { monthLabel, monthYearShort, sameMonth, shortDate, currentMonth, type MonthKey } from '../lib/dates'
+import { currentMonth, monthInline, monthYearInline, sameMonth, shortDate, type MonthKey } from '../lib/dates'
 import { fmtMoney, fmtMoneyPlain, fmtPct, fmtPctSigned, fmtProb, type MoneyFormat } from '../lib/format'
 import { useLang } from '../lib/i18n'
 import { useMoney } from '../lib/money'
@@ -122,7 +122,7 @@ export function KeyStats({ lifetime, rangeName, hasBets, bankroll, offline, open
       : t('hero.lifetimeSub', {
           bets: tn('bet', lifetime.bets),
           days: tn('day', lifetime.dayCount),
-          month: monthYearShort(lifetime.first ?? '')
+          month: monthYearInline(lifetime.first ?? '')
         })
 
   const plValue = money.signed(lifetime.total)
@@ -213,7 +213,7 @@ export default function HeroStats({ bets, lifetime, rangeName, ym, onPrev, onNex
     ? t('hero.roiSub', {
         profit: money.signed(roi.profit),
         staked: money.stake(roi.staked),
-        avg: t('hero.avgStake', { amount: money.stake(lifetime.avgStake ?? roi.staked / roi.counted) }),
+        avg: t('hero.avgStake', { amount: money.stake(roi.staked / roi.counted) }),
         counted:
           roi.missing > 0
             ? t('hero.roiSubset', { counted: roi.counted, total: tn('bet', roi.counted + roi.missing) })
@@ -245,10 +245,18 @@ export default function HeroStats({ bets, lifetime, rangeName, ym, onPrev, onNex
     <section className="hero hero-2">
       <article className="card stat-card month-card">
         <div className="stat-head">
-          <span className="stat-label">{t('hero.monthPL', { month: monthLabel(ym) })}</span>
+          <span className="stat-label">{t('hero.monthPL', { month: monthInline(ym) })}</span>
           <div className="month-nav">
             {!onCurrentMonth && (
-              <button type="button" className="chip" onClick={onResetMonth}>
+              <button
+                type="button"
+                className="chip"
+                onClick={(e) => {
+                  // It goes once pressed: the focus stays beside it, on the arrows.
+                  e.currentTarget.parentElement?.querySelector<HTMLElement>('.nav-btn')?.focus()
+                  onResetMonth()
+                }}
+              >
                 {t('common.today')}
               </button>
             )}
@@ -357,7 +365,7 @@ export function AdvancedStats({ lifetime }: { lifetime: Summary }) {
       />
       <Mini
         label={t('hero.streak')}
-        value={lifetime.streak ? `${lifetime.streak.kind}${lifetime.streak.count}` : '—'}
+        value={lifetime.streak ? `${t(lifetime.streak.kind === 'W' ? 'record.w' : 'record.l')}${lifetime.streak.count}` : '—'}
         toneClass={lifetime.streak ? (lifetime.streak.kind === 'W' ? 'win' : 'loss') : ''}
         sub={
           lifetime.streak

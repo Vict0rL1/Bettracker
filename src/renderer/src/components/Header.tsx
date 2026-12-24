@@ -143,7 +143,7 @@ export default function Header({
                 ? { label: queuedCount > 0 ? t('sync.signedoutN', { n: queuedCount }) : t('sync.signedout'), title: t('sync.signedoutTitle') }
                 : { label: queuedCount > 0 ? t('sync.offlineN', { n: queuedCount }) : t('sync.offline'), title: t('sync.offlineTitle') }
 
-  const menuLabel = pendingCount > 0 ? t('menu.labelPending', { n: pendingCount }) : t('menu.label')
+  const menuLabel = pendingCount > 0 ? t('menu.labelPending', { bets: tn('bet', pendingCount) }) : t('menu.label')
 
   return (
     <header className="topbar">

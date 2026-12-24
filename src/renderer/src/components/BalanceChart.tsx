@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
+import { lazy, useMemo, useState, type ReactNode } from 'react'
 import type { BankrollMove, Bet } from '../../../shared/types'
 import { bankrollSeries, type Bankroll } from '../lib/bankroll'
 import { loadChartView, saveChartView, withOpening, type ChartPoint, type ChartView } from '../lib/chartView'
@@ -7,33 +7,13 @@ import { useLang } from '../lib/i18n'
 import { useMoney } from '../lib/money'
 import { rangeBounds, type DateRange } from '../lib/range'
 import { cumulativeSeries, forMonth, groupByDay, type Summary } from '../lib/stats'
+import LoadBoundary from './LoadBoundary'
 
 // Recharts is most of the bundle and only the chart needs it. Loading it here,
 // not at startup, lets the dashboard paint before the library is downloaded;
-// the card shows its empty state in the meantime.
+// the card shows its empty state in the meantime, and says so when the file
+// can't come (a first run offline: the installed app keeps it from then on).
 const BalanceChartInner = lazy(() => import('./BalanceChartInner'))
-
-/**
- * The chart's chunk is the one thing the dashboard has to fetch after it
- * has painted from the device's copy, and a first run offline can't: the
- * lazy import rejects, and an error nobody catches would unmount the whole
- * app. Caught here, the card says the chart loads the next time the app
- * opens with a connection, and the rest of the dashboard stands. No retry in
- * place: the browser remembers the module URL that failed and rejects it
- * again without asking the network, so the chunk comes with the next load
- * (the installed app's service worker keeps it from then on).
- */
-class ChartBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true }
-  }
-
-  render(): ReactNode {
-    return this.state.failed ? this.props.fallback : this.props.children
-  }
-}
 
 interface Props {
   bets: Bet[]
@@ -74,6 +54,7 @@ export default function BalanceChart({ bets, lifetime, rangeName, range, ym, ban
     [view, effective, bets, ym]
   )
 
+  const today = todayStr()
   // The bankroll is a level, not a period: it never restarts at zero. A range
   // or a month only chooses which stretch of it to draw.
   const bankrollPoints = useMemo(() => {
@@ -81,9 +62,9 @@ export default function BalanceChart({ bets, lifetime, rangeName, range, ym, ban
     const bounds =
       effective === 'month'
         ? { from: `${monthPrefix(ym)}-01`, to: `${monthPrefix(ym)}-${pad2(daysInMonth(ym))}` }
-        : rangeBounds(range, todayStr())
+        : rangeBounds(range, today)
     return bankrollSeries(bets, moves, bankroll.start, bounds)
-  }, [view, bankroll, effective, ym, range, bets, moves])
+  }, [view, bankroll, effective, ym, range, today, bets, moves])
 
   // Units are drawn as units, so the axis ticks land on whole units. The P/L
   // curve opens at 0 the day before its first point (withOpening), as the
@@ -157,11 +138,12 @@ export default function BalanceChart({ bets, lifetime, rangeName, range, ym, ban
       {empty ?? (
         <>
           <div className="chart-wrap">
-            <ChartBoundary fallback={<div className="chart-empty chart-offline">{t('chart.offline')}</div>}>
-              <Suspense fallback={<div className="chart-empty chart-loading">{t('chart.loading')}</div>}>
-                <BalanceChartInner mode={view} data={data} />
-              </Suspense>
-            </ChartBoundary>
+            <LoadBoundary
+              loading={<div className="chart-empty chart-loading">{t('chart.loading')}</div>}
+              failed={<div className="chart-empty chart-offline">{t('chart.offline')}</div>}
+            >
+              <BalanceChartInner mode={view} data={data} />
+            </LoadBoundary>
           </div>
           {view === 'bankroll' && (
             <ul className="chart-legend">

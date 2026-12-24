@@ -40,6 +40,8 @@ export interface ChartPoint {
   dayTotal: number
   /** Bankroll view only: that day's deposits less withdrawals, and the money put in so far. */
   moved?: number
+  /** Money moved that day, but as much came out as went in. */
+  evenMoves?: true
   funded?: number
   /** The point before the first day shown: the balance carried in (bankroll), or the $0 a P/L curve starts from. */
   opening?: true
@@ -57,6 +59,14 @@ export function withOpening<T extends { date: string; balance: number; dayTotal:
   const opening: ChartPoint = { date: shiftDays(points[0].date, -1), balance: 0, dayTotal: 0, opening: true }
   return [opening, ...points]
 }
+
+/**
+ * Whether the labels need the year ("Jan 2027") instead of the day ("Jan 3"):
+ * only when the points span about a year or more. Dec 31 to Jan 12 is two
+ * weeks in two years, and its days say more than "Jan 2027" four times.
+ */
+export const labelsByMonth = (data: readonly { date: string }[]): boolean =>
+  data.length > 1 && (Date.parse(data[data.length - 1].date) - Date.parse(data[0].date)) / 86_400_000 > 300
 
 /**
  * Which dates get an x-axis label: up to `count` of them, spread evenly from

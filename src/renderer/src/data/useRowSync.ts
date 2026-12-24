@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { isStableId } from '../lib/stableId'
 import { newId } from '../lib/uuid'
 import { MAX_READS, REREAD_MS, sharedLog } from './confirmed'
 import { afterFailedRead, backoff, confirmedLog, foldApplied, migrationNotice, retryPlan, sharedMigrationNotice, syncStatus, type DrainResult, type SharedMigrationNotice, type SyncStatus } from './drain'
-import { SignedOutError } from './errors'
+import { MigrationNeededError, SignedOutError } from './errors'
 import { drainTurns, oneAtATime } from './oneAtATime'
+import { missing010 } from './migration010'
 import { confirmedKey, rowKeys, writable, type PendingOp, type Refused } from './offline'
 import { addManyOps, addOp, answerNotice, restoreOp } from './rowOps'
 import { applyRowOutbox, loadRowCache, loadRowRefused, readRowOutbox, reconcileRow, saveRowCache, saveRowOutbox, saveRowRefused, type RowBase } from './rowStorage'
@@ -31,8 +33,10 @@ export interface RowSync<T, I> {
   tableMissing: boolean
   status: SyncStatus
   queuedCount: number
-  /** A queued change waits for migration 008 (a write was refused for the missing table). */
+  /** A queued change waits for a migration (a write was refused for a missing table or column). */
   blocked: boolean
+  /** With `blocked`: what the database said was missing, in its words. */
+  blockedDetail: string
   /** Storage refused the queue: these changes are only in this window until they sync. */
   unsaved: boolean
   /** Changes the server refused for good, kept to send again or let go. */
@@ -51,9 +55,16 @@ export interface RowSync<T, I> {
   addMany: (inputs: readonly I[]) => Promise<{ saved: boolean; ids: string[] }>
   update: (id: string, input: I) => Promise<boolean>
   remove: (id: string) => Promise<boolean>
-  removeMany: (ids: readonly string[]) => Promise<boolean>
+  /** `undo`: a restore's. Only the rows that still carry the stamp it wrote go, here and on the server (see PendingOp). */
+  removeMany: (ids: readonly string[], undo?: { stamp: string; batch: string }) => Promise<boolean>
   /** Undo of a delete: an add with the same id stamped just after it (readdStamp), keeping its createdAt (see restoreOp). */
   restore: (row: T) => Promise<boolean>
+  /** A backup's rows, added with the ids they have, all under `stamp`: every one checked first, one queue write. */
+  restoreMany: (rows: readonly T[], stamp: string, batch: string) => Promise<boolean>
+  /** A restore undone: the ones of its rows the server refused are not to be sent again. */
+  discardBatchRefused: (batch: string) => Promise<void>
+  /** The rows with a change still waiting to be sent. */
+  queuedIds: ReadonlySet<string>
   retryRefused: () => Promise<boolean>
   discardRefused: () => Promise<void>
   saveAgain: () => Promise<boolean>
@@ -91,6 +102,7 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
   const [server, setServerState] = useState<T[] | null>(null)
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine)
   const [behind, setBehindState] = useState(false)
+  const [behindDetail, setBehindDetail] = useState('')
   const [paused, setPausedState] = useState(false)
   const [retrying, setRetryingState] = useState(false)
   // A read or a write went through, so the table exists: only then is there
@@ -154,7 +166,7 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
     newId
   })
   // Each of these keeps its identity from render to render (the queue object itself does not).
-  const { outbox, outboxRef, enqueue, drain, discardRefused, refusalBlocked } = queue
+  const { outbox, outboxRef, enqueue, drain, discardRefused, discardBatchRefused, refusalBlocked } = queue
   const refusalBlockedRef = useRef(refusalBlocked)
   refusalBlockedRef.current = refusalBlocked
   const retryQueued = queue.retryRefused
@@ -293,8 +305,8 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
         send: (op) => table.send(op, userId),
         applied: async (op, row, superseded) => {
           if (userRef.current !== userId) return
-          // An edit that lost, or a budget set again but let go by 007 (see answerNotice).
-          const notice = answerNotice(op, row, superseded, spec.stableIds === true)
+          // An edit that lost, or a budget (or a month's occurrence) added again but let go by 007 (see answerNotice).
+          const notice = answerNotice(op, row, superseded, spec.stableIds === true || (op.kind === 'add' && isStableId(op.id)))
           if (notice) onNoticeRef.current?.(notice)
           // A request went through: the table is there. The banner and the
           // editors waiting on 008 clear at once.
@@ -347,6 +359,7 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
     if (result.stop === 'behind') {
       setPausedState(false)
       setRetryingState(false)
+      setBehindDetail(result.error instanceof MigrationNeededError ? result.error.detail : '')
       setBehind(true, result.error)
       return
     }
@@ -496,12 +509,19 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
   const remove = useCallback((id: string): Promise<boolean> => mutate({ opId: newId(), kind: 'delete', id }), [mutate])
 
   const removeMany = useCallback(
-    (ids: readonly string[]): Promise<boolean> => mutateMany(ids.map((id) => ({ opId: newId(), kind: 'delete', id }))),
+    (ids: readonly string[], undo?: { stamp: string; batch: string }): Promise<boolean> =>
+      mutateMany(ids.map((id) => ({ opId: newId(), kind: 'delete', id, ...(undo ? { ifStamp: undo.stamp, batch: undo.batch } : {}) }))),
     [mutateMany]
   )
 
   // Async, so bad input rejects the promise rather than throwing (as add does).
   const restore = useCallback(async (row: T): Promise<boolean> => mutate(restoreOp(spec, row, newId)), [spec, mutate])
+
+  const restoreMany = useCallback(
+    async (list: readonly T[], stamp: string, batch: string): Promise<boolean> =>
+      mutateMany(list.map((row) => ({ ...restoreOp(spec, row, newId, undefined, stamp), keep: true as const, batch }))),
+    [spec, mutateMany]
+  )
 
   const retryRefused = useCallback(async (): Promise<boolean> => {
     const saved = await retryQueued()
@@ -519,6 +539,8 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
   // device that has never loaded the list is still the user's expense.
   const rows = useMemo(() => applyRowOutbox(spec, server ?? landed, outbox), [spec, server, landed, outbox])
 
+  const queuedIds = useMemo(() => new Set(outbox.flatMap((op) => (op.kind === 'bulk-add' ? [] : [op.id]))), [outbox])
+
   const status = syncStatus({ canSync, offline, queued: outbox.length, behind, paused, retrying })
 
   return {
@@ -529,6 +551,7 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
     status,
     queuedCount: outbox.length,
     blocked: behind && outbox.length > 0,
+    blockedDetail: behindDetail,
     unsaved: queue.held && outbox.length > 0,
     refused: queue.refused,
     refusedUnsaved: queue.refusedHeld && queue.refused.length > 0,
@@ -539,6 +562,9 @@ export function useRowSync<T extends RowBase, I>(o: RowSyncOptions<T, I>): RowSy
     remove,
     removeMany,
     restore,
+    restoreMany,
+    queuedIds,
+    discardBatchRefused,
     retryRefused,
     discardRefused,
     saveAgain,
@@ -564,8 +590,10 @@ export function migration008(tables: readonly Pick<RowSync<unknown, unknown>, 't
  * the database refused for them: the expenses table itself has been read or
  * written in this session (so it is not 008 that is missing) and a queued
  * change of it waits for a migration. With nothing queued there is nothing
- * to say, and nothing that waits.
+ * to say, and nothing that waits. A write refused for 010's columns instead
+ * (the database's API can take a moment to notice a migration that has just
+ * run) is not for 009: it waits and is sent again by itself.
  */
-export function migration009(expenses: Pick<RowSync<unknown, unknown>, 'tableReady' | 'blocked'>, needs008: boolean): boolean {
-  return !needs008 && expenses.tableReady && expenses.blocked
+export function migration009(expenses: Pick<RowSync<unknown, unknown>, 'tableReady' | 'blocked' | 'blockedDetail'>, needs008: boolean): boolean {
+  return !needs008 && expenses.tableReady && expenses.blocked && !missing010(expenses.blockedDetail)
 }

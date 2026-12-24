@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
-import { boot, budget, card, entry, expense, menu, move, reload } from './harness'
+import { boot, budget, card, entry, expense, install, menu, move, reload, USER } from './harness'
 
 // Ids as the database gives them: a backup refuses anything else.
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -46,7 +46,7 @@ test.describe('full backup', () => {
     expect(backup.settings).toMatchObject({ startingBankroll: 1000, oddsFormat: 'decimal', unitSize: 10 })
   })
 
-  test('also holds the expenses, their cards, budgets and currency, which this version reads back but can’t restore yet', async ({ page }) => {
+  test('also holds the expenses, their cards, budgets and currency, which are compared with what is here, offline too', async ({ page }) => {
     const cardId = '6f9619ff-8b86-4011-b42d-00cf4fc964ff'
     await boot(page, {
       entries: BETS,
@@ -70,11 +70,12 @@ test.describe('full backup', () => {
     expect(backup.expenseCards).toEqual([expect.objectContaining({ id: cardId, name: 'Visa', last4: '1234', kind: 'credit', archived: false })])
     expect(backup.expenseBudgets).toEqual([expect.objectContaining({ scope: 'total', target: '', monthlyLimit: 600 })])
 
-    // Restored: the review says what else the file holds, and never counts it.
+    // Picked again: everything in it is here already, the expenses too, from this device's own copy.
     // Nor is the file's currency offered: nothing here has shown the expense
     // tables exist (migration 008), so the database might refuse it.
     const dialog = await pickBackup(page, JSON.stringify({ ...backup, settings: { ...(backup.settings as object), expenseCurrency: 'EUR' } }))
-    await expect(dialog.locator('.restore-expenses')).toHaveText('This backup also holds 2 expenses, 1 card and 1 budget. This version can’t restore them yet; they stay in the file.')
+    await expect(dialog.locator('.restore-expenses')).toHaveCount(0)
+    await expect(dialog.locator('.restore-counts')).toContainText('4 expenses, cards or budgets already here')
     await expect(dialog.locator('.restore-settings')).toHaveCount(0)
     await expect(dialog.locator('.imp-nothing')).toHaveText('Nothing to restore: everything in it is already here.')
   })
@@ -179,4 +180,32 @@ test.describe('full backup', () => {
     await expect(rows(page)).toHaveCount(4)
     await expect(rows(page).filter({ hasText: 'first' })).toHaveCount(1)
   })
+})
+
+test('while only what this device queued is known of the bets, no backup, export, import or restore: each would be partial', async ({ page }) => {
+  await install(page.context(), {
+    backend: 'live',
+    entries: BETS,
+    moves: [],
+    expenses: [],
+    settings: SETTINGS,
+    outbox: [{ opId: 'o1', kind: 'add', id: id(9), input: { date: '2026-08-09', amount: -5, stake: 5, status: 'lost', note: 'queued', sport: '', book: '', betType: '', odds: null, closingOdds: null }, queuedAt: '2026-08-09T10:00:00.000Z' }]
+  })
+  await page.addInitScript((user) => {
+    if (sessionStorage.getItem('once')) return
+    sessionStorage.setItem('once', '1')
+    localStorage.removeItem(`bettracker:cache:${user}`)
+    localStorage.setItem('e2e:fail-reads', JSON.stringify({ table: 'entries', status: 503, message: 'upstream', times: 500 }))
+  }, USER.id)
+  await page.goto('/')
+  await expect(rows(page).filter({ hasText: 'queued' })).toHaveCount(1)
+  await menu(page, '.data-btn')
+  for (const button of ['.data-backup', '.data-restore', '.data-import', '.data-export']) await expect(page.locator(button)).toBeDisabled()
+  await expect(page.locator('.data-modal')).toContainText('Available once your bets have loaded on this device.')
+  // The list arrives: all four are there.
+  await page.evaluate(() => {
+    localStorage.removeItem('e2e:fail-reads')
+    window.dispatchEvent(new Event('online'))
+  })
+  for (const button of ['.data-backup', '.data-restore', '.data-import', '.data-export']) await expect(page.locator(button)).toBeEnabled({ timeout: 30_000 })
 })

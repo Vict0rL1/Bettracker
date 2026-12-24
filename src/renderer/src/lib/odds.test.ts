@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatOdds, fromAmerican, fromFractional, oddsInputMode, parseOdds, toAmerican, toFractional } from './odds'
+import { exactOdds, formatOdds, fromAmerican, fromFractional, oddsInputMode, parseOdds, toAmerican, toFractional } from './odds'
 
 describe('american', () => {
   it('converts both ways at the common prices', () => {
@@ -71,6 +71,33 @@ describe('parseOdds', () => {
     expect(parseOdds('1', 'decimal')).toBeNull()
     expect(parseOdds('0.5', 'decimal')).toBeNull()
     expect(parseOdds('+50', 'american')).toBeNull()
+  })
+})
+
+describe('exactOdds', () => {
+  const stored = (n: number): number => Math.round(n * 1000) / 1000
+  it('is the price typed, whenever no other one is stored the same', () => {
+    for (const a of [-110, -105, -120, -145, -200, -300, 100, 135, 150, 2500]) expect(exactOdds(stored(fromAmerican(a) as number), 'american'), String(a)).toBe(fromAmerican(a))
+    expect(exactOdds(stored(1 + 10 / 11), 'fractional')).toBeCloseTo(1 + 10 / 11, 12)
+  })
+
+  it('is the stored one when several prices share it: a guess could be further off', () => {
+    // -319 and -320 are both 1.313; 6/13 and 43/93 both 1.462.
+    expect(exactOdds(stored(fromAmerican(-320) as number), 'american')).toBe(1.313)
+    expect(exactOdds(stored(1 + 6 / 13), 'fractional')).toBe(1.462)
+    // Never further from the price typed than the stored one is.
+    for (let a = 101; a <= 1000; a++) {
+      for (const sign of [1, -1]) {
+        const typed = fromAmerican(sign * a) as number
+        expect(Math.abs((exactOdds(stored(typed), 'american') as number) - typed), String(sign * a)).toBeLessThanOrEqual(Math.abs(stored(typed) - typed) + 1e-12)
+      }
+    }
+  })
+
+  it('leaves a decimal price, and one that is no whole American price, as they are', () => {
+    expect(exactOdds(1.909, 'decimal')).toBe(1.909)
+    expect(exactOdds(1.91, 'american')).toBe(1.91)
+    expect(exactOdds(null, 'american')).toBeNull()
   })
 })
 

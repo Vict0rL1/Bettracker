@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DEFAULT_SETTINGS,
   type BankrollMove,
@@ -24,6 +24,7 @@ import ViewTabs from './components/ViewTabs'
 import type { ExpenseSettingsSection } from './components/expenses/ExpensesView'
 import HeroStats, { AdvancedSection, AdvancedStats, KeyStats } from './components/HeroStats'
 import HistoryTable from './components/HistoryTable'
+import LoadBoundary, { PartFailed } from './components/LoadBoundary'
 import LossBanner from './components/LossBanner'
 import PendingPanel from './components/PendingPanel'
 import QuickAdd from './components/QuickAdd'
@@ -96,26 +97,33 @@ import { openBets } from './lib/pending'
 import { filterRange, loadRange, rangeBounds, saveRange, type DateRange } from './lib/range'
 import { forMonth, groupByDay, summarize, tagValues, total, type DaySummary } from './lib/stats'
 import { useTheme } from './lib/theme'
-import { addMonths, currentMonth, humanDate, todayStr, type MonthKey } from './lib/dates'
+import { addMonths, currentMonth, humanDate, monthPrefix, todayStr, type MonthKey } from './lib/dates'
 import { effectiveUnit } from './lib/validate'
 import { PlusIcon } from './components/icons'
 import { categoryKey, toCategory } from './lib/categories'
 import { currencyFormat } from './lib/currency'
 import { downloadExpensesCsv } from './lib/expenseCsv'
-import { cardDeleteMode, type ExpenseDraft } from './lib/expenseForm'
+import { cardDeleteMode, inMain, keepOriginal, type ExpenseDraft } from './lib/expenseForm'
 import type { PreparedImage } from './lib/scanImageDom'
 import { cardBudget, monthSpend } from './lib/spend'
-import { budgetId } from './lib/stableId'
+import { useToday } from './lib/today'
+import { restoredExpenses, undoExpenses, type ExpensesHere, type ExpensesPlan } from './lib/restoreExpenses'
+import { budgetId, occurrenceId } from './lib/stableId'
 import { loadView, saveView, type AppView } from './lib/view'
-import { intentView, settleIntent, startIntent, type AddIntent } from './lib/intent'
-import { isCasinoBet, type QuickKind } from './lib/casino'
+import { lazyPart } from './lib/lazyPart'
+import { intentView, keepIntent, settleIntent, startIntent, type AddIntent } from './lib/intent'
+import { isCasino, isCasinoBet, type QuickKind } from './lib/casino'
 import type { RepeatBox } from './components/expenses/ExpenseSheet'
 
 // The expenses' screens, Recharts with them, load only when the Expenses view
-// (or one of its sheets) opens: the bets' first paint never waits for them.
-const ExpensesView = lazy(() => import('./components/expenses/ExpensesView'))
-const ExpenseSheet = lazy(() => import('./components/expenses/ExpenseSheet'))
-const ExpenseSettings = lazy(() => import('./components/expenses/ExpenseSettings'))
+// (or one of its sheets) opens, or a moment after the first paint, which never
+// waits for them: by the first tap they are here (see lazyPart).
+const expensesView = lazyPart(() => import('./components/expenses/ExpensesView'))
+const expenseSheetPart = lazyPart(() => import('./components/expenses/ExpenseSheet'))
+const expenseSettingsPart = lazyPart(() => import('./components/expenses/ExpenseSettings'))
+const ExpensesView = expensesView.Part
+const ExpenseSheet = expenseSheetPart.Part
+const ExpenseSettings = expenseSettingsPart.Part
 
 /** The expense sheet: adding (by hand or with its Scan receipt; a draft handed back from Expense settings), or editing one. */
 /** What an "Add card" handover brings back to the sheet: what was typed, the card added, the repeat box. */
@@ -161,7 +169,14 @@ export default function App() {
   const activeUserId = userId ?? offlineUser?.id ?? null
   const activeEmail = email ?? offlineUser?.email ?? null
 
+  const today = useToday()
   const [ym, setYm] = useState<MonthKey>(currentMonth)
+  // The month turned with the app open: whoever was looking at the current month still is.
+  const [monthOf, setMonthOf] = useState(today.slice(0, 7))
+  if (monthOf !== today.slice(0, 7)) {
+    setMonthOf(today.slice(0, 7))
+    if (monthPrefix(ym) === monthOf) setYm(currentMonth())
+  }
   // The day open, and the bet in it being edited (as `as`, when settling one).
   const [day, setDay] = useState<{ date: string; edit?: { id: string; as?: BetStatus } } | null>(null)
   const openDay = useCallback((date: string) => setDay({ date }), [])
@@ -196,8 +211,9 @@ export default function App() {
   // occurrence of a repeating expense), what was typed, its repeat box, and the card added meanwhile. It comes back as
   // the same sheet: an edit stays an edit, an occurrence keeps its template.
   const resumeRef = useRef<{ sheet: ExpenseSheetState | RepeatSheetState; draft: ExpenseDraft; repeatBack: RepeatBox; addedCardId: string | null } | null>(null)
-  // The newest updatedAt seen per budget id, so a budget set again after it was cleared is stamped past its tombstone.
-  const budgetSeen = useRef(new Map<string, string>())
+  // The newest updatedAt seen per id that comes from the content (a budget, a month's occurrence of a repeating
+  // expense), so one added again after it was removed is stamped past its tombstone.
+  const stampSeen = useRef(new Map<string, string>())
   // The imports made on this device (see data/imports.ts), as last read.
   const [batches, setBatches] = useState<ImportBatch[]>([])
   // Each message is its own element (keyed by its seq): its entrance plays
@@ -208,14 +224,32 @@ export default function App() {
     toastSeq.current += 1
     setToastShown(msg && { msg, seq: toastSeq.current })
   }, [])
+  // A message nobody asked for just now (a sync that failed, a draft kept) never takes the place of an offer still
+  // open: the Undo of a delete is the only way back. It waits for the offer to end.
+  const toastRef = useRef<ToastMsg | null>(null)
+  toastRef.current = toast?.msg ?? null
+  // By then it may no longer be true (`still`): a draft saved since is not "not saved yet".
+  const waitingToast = useRef<{ msg: ToastMsg; still: () => boolean } | null>(null)
+  const sayAfter = useCallback(
+    (msg: ToastMsg, still: () => boolean = () => true): void => {
+      if (!toastRef.current?.action) setToast(msg)
+      // One waits at a time: a problem is not dropped for a lesser message.
+      else if (msg.kind === 'error' || waitingToast.current?.msg.kind !== 'error') waitingToast.current = { msg, still }
+    },
+    [setToast]
+  )
   // Stable, so a render of App doesn't restart the toast's timer (Toast.tsx):
   // it unmounts on time, just after its fade (index.css) ends.
-  const clearToast = useCallback((): void => setToast(null), [setToast])
+  const clearToast = useCallback((): void => {
+    const next = waitingToast.current
+    waitingToast.current = null
+    setToast(next?.still() ? next.msg : null)
+  }, [setToast])
 
   // An error in the user's words where the app knows it: storage that
   // refused a change, a key Supabase refuses, a server failure that passes.
-  const showError = useCallback(
-    (err: unknown) => {
+  const errorToast = useCallback(
+    (err: unknown): ToastMsg => {
       const message = err instanceof Error ? err.message : ''
       let text = message || t('common.error')
       if (err instanceof StorageWriteError) text = t('toast.notSaved')
@@ -225,11 +259,16 @@ export default function App() {
         if (key) text = t(key)
         else if (failure === 'retry') text = t('toast.serverRetry', { reason: message })
       }
-      setToast({ kind: 'error', text })
+      return { kind: 'error', text }
     },
     [t]
   )
-  const showNotice = useCallback((code: 'conflict') => setToast({ kind: 'ok', text: t(`toast.${code}`) }), [t])
+  const showError = useCallback((err: unknown): void => setToast(errorToast(err)), [setToast, errorToast])
+  /** The same, from a sync in the background. */
+  const syncError = useCallback((err: unknown): void => sayAfter(errorToast(err)), [sayAfter, errorToast])
+  /** A dialog's file didn't load (see LoadBoundary): it closes, and a reload is offered. */
+  const partFailed = (): void => setToast({ kind: 'error', text: t('load.failed'), action: { label: t('load.reload'), onClick: () => window.location.reload() } })
+  const showNotice = useCallback((code: 'conflict') => sayAfter({ kind: 'ok', text: t(`toast.${code}`) }), [sayAfter, t])
 
   // What the server made of an import's or a restore's changes, into its
   // history entry (see data/imports.ts), told by the hook that sent them.
@@ -258,7 +297,7 @@ export default function App() {
     setBatches(await recordBatchEvent(uid, event))
   }, [])
 
-  const sync = useBetSync(activeUserId, Boolean(session), showError, showNotice, onBatch)
+  const sync = useBetSync(activeUserId, Boolean(session), syncError, showNotice, onBatch)
   const { bets, status, queuedCount, isOffline } = sync
   const {
     settings,
@@ -273,13 +312,13 @@ export default function App() {
     queueFresh: settingsQueueFresh,
     update: updateSettings,
     saveAgain: saveSettingsAgain
-  } = useSettings(activeUserId, Boolean(session), showError, showNotice, onSettingsOutcome)
-  const moves = useMoves(activeUserId, Boolean(session), showError, showNotice, onBatch)
+  } = useSettings(activeUserId, Boolean(session), syncError, showNotice, onSettingsOutcome)
+  const moves = useMoves(activeUserId, Boolean(session), syncError, showNotice, onBatch)
   // Everyday expenses, their cards and monthly budgets (migration 008), each
   // synced like the moves. One "database is behind" notice for the three
   // tables, which arrive together with 008.
   const rowNotice = useMemo(() => sharedMigrationNotice(), [activeUserId])
-  const rowOpts = { userId: activeUserId, canSync: Boolean(session), onError: showError, onNotice: showNotice, notice: rowNotice }
+  const rowOpts = { userId: activeUserId, canSync: Boolean(session), onError: syncError, onNotice: showNotice, notice: rowNotice }
   const expenses = useRowSync({ table: expensesTable, ...rowOpts })
   const cards = useRowSync({ table: cardsTable, ...rowOpts })
   const budgets = useRowSync({ table: budgetsTable, ...rowOpts })
@@ -323,8 +362,11 @@ export default function App() {
   const money = useMemo(() => moneyFormat(unit), [unit])
   // The expenses have their own currency (never units, never the bets' dollars): their subtree gets this instead.
   const expenseMoney = useMemo(() => currencyFormat(settings.expenseCurrency), [settings.expenseCurrency])
+  // The expenses as they read in today's main currency (see inMain): what is shown, added up, compared and exported.
+  // The rows themselves (`expenses.rows`) are what is written, backed up and restored.
+  const shownExpenses = useMemo(() => expenses.rows.map((e) => inMain(e, settings.expenseCurrency)), [expenses.rows, settings.expenseCurrency])
   // What the shown month spent, once: the Expenses view and Expense settings read the same figures.
-  const expenseMonth = useMemo(() => monthSpend(expenses.rows, ym, cards.rows), [expenses.rows, ym, cards.rows])
+  const expenseMonth = useMemo(() => monthSpend(shownExpenses, ym, cards.rows), [shownExpenses, ym, cards.rows])
 
   // The bankroll is a balance over every bet, whatever the range. Until both
   // the settings (for the starting bankroll) and the deposits and withdrawals
@@ -339,6 +381,11 @@ export default function App() {
       document.documentElement.dataset.ready = '1'
     }
   }, [loading, activeUserId, bets])
+  useEffect(() => {
+    if (!activeUserId) return
+    const timer = setTimeout(() => [expensesView, expenseSheetPart, expenseSettingsPart].forEach((part) => part.preload()), 400)
+    return () => clearTimeout(timer)
+  }, [activeUserId])
 
   // P/L, ROI, the chart and the advanced numbers (breakdown included) follow
   // the chosen date range; the bankroll, the pending bets, the calendar, the
@@ -349,13 +396,13 @@ export default function App() {
     setRange(next)
     saveRange(next)
   }, [])
-  const ranged = useMemo(() => filterRange(bets ?? [], range, todayStr()), [bets, range])
+  const ranged = useMemo(() => filterRange(bets ?? [], range, today), [bets, range, today])
   const scoped = useMemo(() => summarize(ranged), [ranged])
   // A settled sports bet in the range with no stake: what a default stake would have filled in (casino plays, free
   // bets and pending ones aside), and so what the ROI card's tip is about.
   const stakeMissing = useMemo(() => ranged.some((b) => !isCasinoBet(b) && (b.status === 'won' || b.status === 'lost') && b.stake === null), [ranged])
   const rangeName = range.kind === 'all' ? null : t(`range.${range.kind}`)
-  const historyRange = useMemo(() => (rangeName === null ? null : { name: rangeName, bounds: rangeBounds(range, todayStr()) }), [range, rangeName])
+  const historyRange = useMemo(() => (rangeName === null ? null : { name: rangeName, bounds: rangeBounds(range, today) }), [range, rangeName, today])
 
   const dayMap = useMemo(() => {
     const map = new Map<string, DaySummary>()
@@ -398,14 +445,14 @@ export default function App() {
     }),
     [activeUserId]
   )
-  const openList = useMemo(() => openBets(bets ?? [], todayStr()), [bets])
+  const openList = useMemo(() => openBets(bets ?? [], today), [bets, today])
 
   // The monthly loss limit watches the current calendar month, whatever the
   // range or the calendar page. A dismissal is per month and level.
   const [lossDismissed, setLossDismissed] = useState<string | null>(loadLossDismissed)
   const thisMonth = currentMonth()
   const loss = useMemo(() => lossState(total(forMonth(bets ?? [], thisMonth)), settings.lossLimit), [bets, settings.lossLimit, thisMonth])
-  const lossKey = dismissKey(thisMonth, loss.level)
+  const lossKey = dismissKey(thisMonth, loss.level, settings.lossLimit)
   const dismissLoss = useCallback(() => {
     saveLossDismissed(lossKey)
     setLossDismissed(lossKey)
@@ -413,6 +460,8 @@ export default function App() {
 
   // The + button and `T`: scanning a receipt starts from there too, with the sheet's own Scan receipt.
   const openExpense = useCallback(() => setExpenseSheet({ kind: 'add' }), [])
+  /** The app itself is on screen, not a sign-in (see the returns at the end). */
+  const dashboard = !loading && activeUserId !== null && !(session && recovering) && !(reauth && !session)
   // Every dialog, bets' and expenses': the keys and the + button stand aside while one is open (dialogs never stack).
   const anyDialogOpen = day !== null || quickOpen || settingsOpen || pendingOpen || bankrollOpen || dataOpen || expenseSheet !== null || expenseSettings !== null
 
@@ -443,9 +492,12 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (anyDialogOpen) return
+      // Only over the dashboard: not behind a dialog, nor on the sign-in screens.
+      if (anyDialogOpen || !dashboard || e.altKey || e.ctrlKey || e.metaKey) return
       const target = e.target as HTMLElement | null
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return
+      // The open menu and a chart use the arrows themselves.
+      if (target?.closest?.('[role="menu"], .recharts-wrapper')) return
       // The month is shared by both views.
       if (e.key === 'ArrowLeft') setYm((m) => addMonths(m, -1))
       if (e.key === 'ArrowRight') setYm((m) => addMonths(m, 1))
@@ -459,7 +511,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [anyDialogOpen, view, openQuick, openExpense])
+  }, [anyDialogOpen, dashboard, view, openQuick, openExpense])
 
   // With the session ended the queue waits for a sign-in, not the connection.
   const savedNote = useCallback(
@@ -510,9 +562,12 @@ export default function App() {
   // From a form: a refused bet throws, and the form says why with
   // everything typed still in it (see refusalText). Accepted, the toast says
   // so (or that it is only in this window).
+  // Bets saved from a form since the app opened: a "what you typed is kept" still waiting its turn is out of date then.
+  const betsLogged = useRef(0)
   const handleAdd = useCallback(
     async (input: BetInput): Promise<void> => {
       const saved = await sync.addBet(input)
+      betsLogged.current++
       done(saved, savedNote(t(input.status === 'pending' ? 'toast.loggedPending' : 'toast.added'), input.date))
     },
     [sync, savedNote, done, t]
@@ -521,6 +576,7 @@ export default function App() {
   const handleUpdate = useCallback(
     async (id: string, input: BetInput): Promise<void> => {
       const saved = await sync.updateBet(id, input)
+      betsLogged.current++
       done(saved, savedNote(t('toast.updated'), input.date))
     },
     [sync, savedNote, done, t]
@@ -576,23 +632,23 @@ export default function App() {
     async (ids: string[], status: Exclude<BetStatus, 'pending'>) => {
       try {
         const wanted = new Set(ids)
-        const plan = settlePlan((bets ?? []).filter((b) => wanted.has(b.id)), status)
+        const plan = settlePlan((bets ?? []).filter((b) => wanted.has(b.id)), status, settings.oddsFormat)
         const skipped = plan.skipped > 0 ? t('toast.settleSkipped', { n: plan.skipped }) : ''
         if (plan.next.length === 0) {
-          setToast({ kind: 'ok', text: t('toast.settleNone') + skipped })
+          setToast({ kind: 'ok', text: skipped || t('toast.settleNone') })
           return
         }
         const saved = await sync.updateBets(plan.next)
         done(
           saved,
-          savedNote(t('toast.settledN', { bets: tn('bet', plan.next.length), status: t(`statusWord.${status}`) }) + skipped),
+          savedNote(t('toast.settledN', { bets: tn('bet', plan.next.length), status: t(`statusWord.${status}`) }) + (skipped && ` · ${skipped}`)),
           () => sync.updateBets(plan.prev)
         )
       } catch (err) {
         showError(err)
       }
     },
-    [bets, sync, savedNote, showError, done, t, tn]
+    [bets, settings.oddsFormat, sync, savedNote, showError, done, t, tn]
   )
 
   // Settling from the history table: when the result follows from stake and
@@ -620,7 +676,7 @@ export default function App() {
           book: bet.book,
           betType: bet.betType
         })
-        done(saved, savedNote(t('toast.settled', { status: t(`statusWord.${next}`) }), bet.date))
+        done(saved, savedNote(t('toast.settled', { status: t(`statusWord.${next}`) }), bet.date), () => sync.updateBet(bet.id, toInput(bet)))
       } catch (err) {
         showError(err)
       }
@@ -668,14 +724,32 @@ export default function App() {
 
   // ---- Expenses (each queued like a move; the sheets say why one is refused) ----
 
+  // As saved, not as shown (see shownExpenses): what an edit that leaves the amount alone, or an Undo, writes back.
+  const savedExpense = useCallback((e: Expense): Expense => expenses.rows.find((x) => x.id === e.id) ?? e, [expenses.rows])
+
+  /** The template's own flag: a series stopped, or started again. */
+  const setTemplateRepeats = useCallback(
+    (template: Expense, repeats: boolean): Promise<boolean> => expenses.update(template.id, { ...EXPENSES_SPEC.toInput(savedExpense(template)), repeats, repeatOf: null }),
+    [expenses, savedExpense]
+  )
+
+  // `series`: this month's occurrence, saved with its series stopped (or started again): one change, one Undo.
   const handleAddExpense = useCallback(
-    async (input: ExpenseInput): Promise<void> => {
-      const { saved, id } = await expenses.add(input)
+    async (input: ExpenseInput, series?: { template: Expense; repeats: boolean }): Promise<void> => {
+      // Another device added this month's while the sheet was open: said there, never a second one.
+      if (input.repeatOf && expenses.rows.some((e) => e.repeatOf === input.repeatOf && e.date.slice(0, 7) === input.date.slice(0, 7))) {
+        throw new Error(t('exp.repeatThere', { name: input.merchant || t('exp.thisExpense') }))
+      }
+      const stable = occurrenceId(input, expenses.rows)
+      const { saved, id } = await expenses.add(input, stable ? { id: stable, after: stampSeen.current.get(stable) } : undefined)
       // The card and category for next time, and the currency when it was paid in another one.
       if (activeUserId) saveExpenseLast(activeUserId, { cardId: input.cardId ?? null, category: toCategory(input.category), ...(input.originalCurrency ? { currency: input.originalCurrency } : {}) })
-      done(saved, savedNote(t(input.amount < 0 ? 'toast.refundAdded' : 'toast.expenseAdded'), input.date), () => expenses.remove(id))
+      if (series) await setTemplateRepeats(series.template, series.repeats)
+      done(saved, savedNote(t(input.amount < 0 ? 'toast.refundAdded' : 'toast.expenseAdded'), input.date), () =>
+        Promise.all([expenses.remove(id), series ? setTemplateRepeats(series.template, !series.repeats) : true]).then((r) => r.every(Boolean))
+      )
     },
-    [expenses, activeUserId, done, savedNote, t]
+    [expenses, activeUserId, setTemplateRepeats, done, savedNote, t]
   )
 
   const handleAddExpenses = useCallback(
@@ -691,42 +765,37 @@ export default function App() {
   )
 
   const handleUpdateExpense = useCallback(
-    async (id: string, input: ExpenseInput): Promise<void> => {
+    async (id: string, edited: ExpenseInput): Promise<void> => {
+      const input = keepOriginal(edited, expenses.rows.find((e) => e.id === id) ?? null, settings.expenseCurrency)
       done(await expenses.update(id, input), savedNote(t('toast.expenseUpdated'), input.date))
     },
-    [expenses, done, savedNote, t]
+    [expenses, settings.expenseCurrency, done, savedNote, t]
   )
 
   const handleDeleteExpense = useCallback(
-    async (e: Expense): Promise<void> => {
+    async (shown: Expense): Promise<void> => {
       try {
+        const e = savedExpense(shown)
         done(await expenses.remove(e.id), savedNote(t('toast.expenseDeleted')), () => expenses.restore(e))
       } catch (err) {
         showError(err)
       }
     },
-    [expenses, done, savedNote, showError, t]
+    [expenses, savedExpense, done, savedNote, showError, t]
   )
 
   // ---- Expenses that repeat every month (migration 010) ----
 
   // The templates put off with "Not now" this month, on this device.
-  const repeatToday = todayStr()
-  const repeatMonth = repeatToday.slice(0, 7)
+  const repeatMonth = today.slice(0, 7)
   const [laterIds, setLaterIds] = useState<string[]>([])
   useEffect(() => {
     setLaterIds(activeUserId ? loadLater(activeUserId, repeatMonth) : [])
   }, [activeUserId, repeatMonth])
   // What is due this month: only with 010 seen and the list loaded (a template not yet loaded is not "not due").
   const repeatsDue = useMemo(
-    () => (has010 && expenses.loaded && cards.loaded ? dueRepeats(expenses.rows, repeatToday).filter((d) => !laterIds.includes(d.template.id)) : []),
-    [has010, expenses.loaded, cards.loaded, expenses.rows, laterIds, repeatToday]
-  )
-
-  /** The template's own flag: a series stopped, or started again. */
-  const setTemplateRepeats = useCallback(
-    (template: Expense, repeats: boolean): Promise<boolean> => expenses.update(template.id, { ...EXPENSES_SPEC.toInput(template), repeats, repeatOf: null }),
-    [expenses]
+    () => (has010 && expenses.loaded && cards.loaded ? dueRepeats(shownExpenses, today).filter((d) => !laterIds.includes(d.template.id)) : []),
+    [has010, expenses.loaded, cards.loaded, shownExpenses, laterIds, today]
   )
 
   const handleStopRepeat = useCallback(
@@ -782,7 +851,7 @@ export default function App() {
         // Its budget goes with it, and comes back with an Undo.
         const budget = cardBudget(budgets.rows, card.id)
         if (budget) {
-          budgetSeen.current.set(budget.id, budget.updatedAt)
+          stampSeen.current.set(budget.id, budget.updatedAt)
           await budgets.remove(budget.id)
         }
         const undoBudget = budget ? () => budgets.restore(budget) : null
@@ -816,21 +885,37 @@ export default function App() {
 
   // The newest stamp seen of each budget: a budget cleared and set again is stamped after it (see useRowSync's `after`).
   useEffect(() => {
-    for (const b of budgets.rows) {
-      const seen = budgetSeen.current.get(b.id)
-      if (!seen || seen < b.updatedAt) budgetSeen.current.set(b.id, b.updatedAt)
+    for (const r of [...budgets.rows, ...expenses.rows.filter((e) => e.repeatOf !== null)]) {
+      const seen = stampSeen.current.get(r.id)
+      if (!seen || seen < r.updatedAt) stampSeen.current.set(r.id, r.updatedAt)
     }
-  }, [budgets.rows])
+  }, [budgets.rows, expenses.rows])
   // The expense being edited went away (deleted on another device): its sheet closes.
   const editGone = expenseSheet?.kind === 'edit' && expenses.loaded && !expenses.rows.some((e) => e.id === expenseSheet.id)
   useEffect(() => {
     if (editGone) setExpenseSheet(null)
   }, [editGone])
   // Another account here: nothing of the last one's handover or stamps carries over.
+  const lastUserId = useRef(activeUserId)
   useEffect(() => {
     resumeRef.current = null
-    budgetSeen.current = new Map()
-  }, [activeUserId])
+    stampSeen.current = new Map()
+    const before = lastUserId.current
+    lastUserId.current = activeUserId
+    if (before === null || before === activeUserId) return
+    // Nor what was open or offered: an Undo of a bet of theirs, a sheet holding what they typed.
+    setToast(null)
+    waitingToast.current = null
+    setDay(null)
+    setQuickOpen(false)
+    setQuickStart(null)
+    setSettingsOpen(false)
+    setPendingOpen(false)
+    setBankrollOpen(false)
+    setDataOpen(false)
+    setExpenseSheet(null)
+    setExpenseSettings(null)
+  }, [activeUserId, setToast])
 
   /** A monthly budget set (a number) or cleared (null). Only once the budgets have loaded and 008 is proven. */
   const handleSetBudget = useCallback(
@@ -842,7 +927,7 @@ export default function App() {
         const row = budgets.rows.find((b) => b.scope === scope && b.target === target) ?? null
         if (limit === null) {
           if (!row) return
-          budgetSeen.current.set(row.id, row.updatedAt)
+          stampSeen.current.set(row.id, row.updatedAt)
           await budgets.remove(row.id)
           return
         }
@@ -852,7 +937,7 @@ export default function App() {
         if (row) await budgets.update(row.id, input)
         else {
           const id = budgetId(uid, scope, target)
-          await budgets.add(input, { id, after: budgetSeen.current.get(id) })
+          await budgets.add(input, { id, after: stampSeen.current.get(id) })
         }
       } catch (err) {
         showError(err)
@@ -877,9 +962,9 @@ export default function App() {
 
   const handleExportExpenses = useCallback(() => {
     if (!expenses.loaded || !cards.loaded || !settingsLoaded || expenses.rows.length === 0) return
-    const n = downloadExpensesCsv(expenses.rows, cards.rows, settings.expenseCurrency)
+    const n = downloadExpensesCsv(shownExpenses, cards.rows, settings.expenseCurrency)
     setToast({ kind: 'ok', text: t('toast.expensesExported', { expenses: tn('expense', n) }) })
-  }, [expenses.loaded, expenses.rows, cards.loaded, cards.rows, settingsLoaded, settings.expenseCurrency, setToast, t, tn])
+  }, [expenses.loaded, expenses.rows.length, shownExpenses, cards.loaded, cards.rows, settingsLoaded, settings.expenseCurrency, setToast, t, tn])
 
   /** One AI reading: the image, today, the language, the currency and the active cards' names and last digits (never their ids). */
   const runExtract = useCallback(
@@ -960,9 +1045,19 @@ export default function App() {
     return () => window.removeEventListener('storage', onStorage)
   }, [activeUserId, refreshBatches])
 
+  // The expenses, cards and budgets here, for a restore to compare the backup's with: once all three have loaded (from
+  // this device's copy too, so it works offline), unless their tables are known to be missing.
+  const expensesHere = useMemo<ExpensesHere | null>(
+    () => (expenses.loaded && cards.loaded && budgets.loaded && !needs008 ? { expenses: expenses.rows, cards: cards.rows, budgets: budgets.rows, repeats: has010 } : null),
+    [expenses.loaded, expenses.rows, cards.loaded, cards.rows, budgets.loaded, budgets.rows, needs008, has010]
+  )
+  const expensesHereRef = useRef(expensesHere)
+  expensesHereRef.current = expensesHere
+
   // Where a batch stands now, for the restore's result (see lib/batchStatus.ts).
   const batchLive = useCallback(
     (b: ImportBatch): BatchLive => ({
+      ...(b.restore?.expenses ? { expenses: restoredExpenses(b.restore.expenses, { expenses, cards, budgets }) } : {}),
       bets: sync.batchQueued.get(b.id) ?? NONE_QUEUED,
       moves: moves.batchQueued.get(b.id) ?? NONE_QUEUED,
       betsHeld: sync.held,
@@ -971,7 +1066,7 @@ export default function App() {
       settingsOrigins,
       settingsHeld
     }),
-    [sync.batchQueued, sync.batchRefused, sync.held, moves.batchQueued, moves.batchRefused, moves.held, settingsOrigins, settingsHeld]
+    [sync.batchQueued, sync.batchRefused, sync.held, moves.batchQueued, moves.batchRefused, moves.held, settingsOrigins, settingsHeld, expenses, cards, budgets]
   )
   const batchLiveRef = useRef(batchLive)
   batchLiveRef.current = batchLive
@@ -1022,6 +1117,15 @@ export default function App() {
     return () => clearInterval(timer)
   }, [activeUserId, portsFor])
 
+  const rowHooksRef = useRef({ expenses, cards, budgets })
+  rowHooksRef.current = { expenses, cards, budgets }
+  /** Queue a restore's cards, expenses and budgets, all under one stamp. Resolves with whether storage holds them. */
+  const putExpenses = useCallback(async (x: Pick<ExpensesPlan, 'expenses' | 'cards' | 'budgets'>, stamp: string, batch: string): Promise<boolean> => {
+    const rows = rowHooksRef.current
+    const saved = [await rows.cards.restoreMany(x.cards, stamp, batch), await rows.expenses.restoreMany(x.expenses, stamp, batch), await rows.budgets.restoreMany(x.budgets, stamp, batch)]
+    return saved.every(Boolean)
+  }, [])
+
   /**
    * Undo a whole import or restore. It removes only what the batch wrote and
    * nobody changed since: the rows that still carry its stamp, checked here
@@ -1048,9 +1152,10 @@ export default function App() {
       const touches = {
         bets: first.ids.length > 0,
         moves: (first.moveIds ?? []).length > 0,
-        settings: Object.keys(first.restore?.settings?.after ?? {}).length > 0
+        settings: Object.keys(first.restore?.settings?.after ?? {}).length > 0,
+        expenses: [...(first.restore?.expenses?.expenses ?? []), ...(first.restore?.expenses?.cards ?? []), ...(first.restore?.expenses?.budgets ?? [])].length > 0
       }
-      if ((touches.bets && betsRef.current === null) || (touches.moves && !movesHookRef.current.loaded) || (touches.settings && !settingsLoadedRef.current)) {
+      if ((touches.bets && betsRef.current === null) || (touches.moves && !movesHookRef.current.loaded) || (touches.settings && !settingsLoadedRef.current) || (touches.expenses && !expensesHereRef.current)) {
         setToast({ kind: 'ok', text: t('undo.notLoaded') })
         return null
       }
@@ -1116,6 +1221,23 @@ export default function App() {
         const d = (decided ??= decide(entry))
         return d.undo && !entry.undone ? { ...entry, undone: true, undo: d.undo } : entry
       }
+      // Its expenses, cards and budgets first: those that still carry its stamp, here and on the server. They have no
+      // step of their own to resume, so a window closed in between leaves the Undo still on offer, never half done.
+      const x = first.restore?.expenses
+      const { gone, changed } = undoExpenses(x, expensesHereRef.current)
+      const goneExpenses = [...gone.expenses, ...gone.cards, ...gone.budgets]
+      let savedExpenses = true
+      if (x && goneExpenses.length > 0 && preparedParts(first).length === 0) {
+        const rows = rowHooksRef.current
+        const undo = { stamp: x.stamp, batch: first.id }
+        savedExpenses = (
+          await Promise.all([
+            rows.expenses.removeMany(gone.expenses.map((r) => r.id), undo),
+            rows.cards.removeMany(gone.cards.map((r) => r.id), undo),
+            rows.budgets.removeMany(gone.budgets.map((r) => r.id), undo)
+          ])
+        ).every(Boolean)
+      }
       const ports = portsFor(uid)
       const after = await continueOperation(ports, first.id, plan)
       const d = decided as Plan | null
@@ -1123,23 +1245,30 @@ export default function App() {
         setToast({ kind: 'ok', text: t(d?.why === 'wait' ? 'undo.wait' : 'undo.already') })
         return null
       }
-      const { bets: goneBets, moves: goneMoves, changedHere } = d
+      const { bets: goneBets, moves: goneMoves } = d
+      const changedHere = d.changedHere + changed
       // Its adds the server refused would, sent again, put back what it took out.
-      await Promise.all([syncRef.current.discardBatchRefused(first.id), movesHookRef.current.discardBatchRefused(first.id)])
+      const rowHooks = rowHooksRef.current
+      await Promise.all([syncRef.current, movesHookRef.current, rowHooks.expenses, rowHooks.cards, rowHooks.budgets].map((q) => q.discardBatchRefused(first.id)))
       // The settings as queued (a change of the user's own still pending keeps one: see queuePart).
       const us = after.undo.settings
       const keptNow = [...(us?.kept ?? []), ...(us?.rejected ?? [])]
       const reverted = (us?.asked ?? []).filter((f) => !keptNow.includes(f))
       const keptFields = [...new Set([...(us?.keptHere ?? []), ...(us?.kept ?? [])])]
-      if (goneBets.length === 0 && goneMoves.length === 0 && reverted.length === 0) {
+      if (goneBets.length === 0 && goneMoves.length === 0 && goneExpenses.length === 0 && reverted.length === 0) {
         setToast({ kind: 'ok', text: t(changedHere > 0 || keptFields.length > 0 ? 'undo.allChanged' : after.kind === 'restore' ? 'undo.restoreNothing' : 'imp.undoNothing') })
         return null
       }
-      const saved = after.undo.phase !== 'held' && us?.phase !== 'held'
+      const saved = after.undo.phase !== 'held' && us?.phase !== 'held' && savedExpenses
+      const removed = [
+        goneBets.length > 0 ? tn('bet', goneBets.length) : '',
+        goneMoves.length > 0 ? tn('move', goneMoves.length) : '',
+        gone.expenses.length > 0 ? tn('expense', gone.expenses.length) : '',
+        gone.cards.length > 0 ? tn('card', gone.cards.length) : '',
+        gone.budgets.length > 0 ? tn('budget', gone.budgets.length) : ''
+      ].filter(Boolean)
       const parts = [
-        after.kind === 'restore'
-          ? t('undo.restoreRemoved', { bets: tn('bet', goneBets.length), moves: tn('move', goneMoves.length) })
-          : t('imp.undone', { bets: tn('bet', goneBets.length) }),
+        after.kind !== 'restore' ? t('imp.undone', { bets: tn('bet', goneBets.length) }) : removed.length > 0 ? t('undo.restoreRemoved', { items: removed.join(', ') }) : '',
         changedHere > 0 ? t('undo.changedKept', { n: changedHere }) : '',
         reverted.length > 0 ? t('undo.settingsBack', { fields: reverted.map((f) => t(`settingName.${f}`)).join(', ') }) : '',
         keptFields.length > 0 ? t('undo.settingsKept', { fields: keptFields.map((f) => t(`settingName.${f}`)).join(', ') }) : ''
@@ -1150,31 +1279,39 @@ export default function App() {
         // then queued, as the batch was; only over this Undo (a second click,
         // or one undone again since, leaves the entry as it is). Decided
         // once, as the Undo was.
-        const stamp = readdStamp([...goneBets, ...goneMoves])
+        const stamp = readdStamp([...goneBets, ...goneMoves, ...goneExpenses])
         const now = new Date().toISOString()
         let applied: boolean | null = null
         const back = await continueOperation(portsFor(uid), first.id, (b) => {
           applied ??= b.undone === true && b.undo?.at === at
           if (!applied) return b
-          return redoBatch(b, {
+          const again = redoBatch(b, {
             stamp,
             now,
             bets: goneBets.map((r) => ({ id: r.id, input: toInput(r) })),
             moves: goneMoves.map((m) => ({ id: m.id, input: { date: m.date, amount: m.amount, note: m.note } })),
             reverted
           })
+          const log = again.restore?.expenses
+          return log && again.restore
+            ? {
+                ...again,
+                restore: { ...again.restore, expenses: { ...log, stamp, expenses: gone.expenses.map((r) => r.id), cards: gone.cards.map((r) => r.id), budgets: gone.budgets.map((r) => r.id) } }
+              }
+            : again
         })
         if (!applied) {
           setToast({ kind: 'ok', text: t('undo.already') })
           return null
         }
-        return back?.parts?.bets?.phase !== 'held' && back?.parts?.moves?.phase !== 'held' && back?.restore?.settings?.phase !== 'held'
+        const savedAgain = goneExpenses.length === 0 || (await putExpenses(gone, stamp, first.id))
+        return savedAgain && back?.parts?.bets?.phase !== 'held' && back?.parts?.moves?.phase !== 'held' && back?.restore?.settings?.phase !== 'held'
       })
       // It said what happened itself (with the offer to put it back): the
       // caller adds nothing (see done).
       return null
     },
-    [activeUserId, portsFor, done, savedNote, t, tn]
+    [activeUserId, portsFor, putExpenses, done, savedNote, t, tn]
   )
 
   // From the review step: what the user chose to import, against the bets as
@@ -1236,7 +1373,7 @@ export default function App() {
     async (choice: RestoreChoice): Promise<RestoreOutcome> => {
       const uid = activeUserId
       if (!uid) return { kind: 'nothing' }
-      const now = { userId: uid, bets: betsRef.current ?? [], moves: movesRef.current, settings: settingsRef.current, currencyWritable: has008 }
+      const now = { userId: uid, bets: betsRef.current ?? [], moves: movesRef.current, settings: settingsRef.current, currencyWritable: has008, expenses: expensesHereRef.current }
       const fresh = planRestore(choice.backup, now, newId)
       if (fresh.signature !== choice.plan.signature) return { kind: 'changed', plan: fresh }
       const { plan } = choice
@@ -1244,7 +1381,9 @@ export default function App() {
       const dups = plan.duplicateBets.filter((_, i) => keep.has(plan.duplicateSources[i]))
       const add = [...plan.newBets, ...dups]
       const replaced = choice.replaceSettings ? settingsChange(settingsRef.current, plan.settings) : null
-      if (add.length === 0 && plan.newMoves.length === 0 && !replaced) return { kind: 'nothing' }
+      const x = plan.expenses
+      const extra = x ? [...x.cards, ...x.expenses, ...x.budgets] : []
+      if (add.length === 0 && plan.newMoves.length === 0 && extra.length === 0 && !replaced) return { kind: 'nothing' }
       // Every row checked before anything is written down.
       const bets = add.map((b) => ({ id: b.id, input: normalizeInput(toInput(b)) }))
       const movesPayload = plan.newMoves.map((m) => ({ id: m.id, input: normalizeMove({ date: m.date, amount: m.amount, note: m.note }) }))
@@ -1268,6 +1407,9 @@ export default function App() {
           skippedMoves: plan.sameMoves + plan.changedMoves,
           skippedDuplicates: plan.duplicateBets.length - dups.length,
           ...(replaced ? { settings: { ...replaced, editedAt: stamp, phase: 'prepared' as const } } : {}),
+          ...(x && extra.length + x.same > 0
+            ? { expenses: { stamp: readdStamp(extra), expenses: x.expenses.map((e) => e.id), cards: x.cards.map((c) => c.id), budgets: x.budgets.map((b) => b.id), skipped: x.same } }
+            : {}),
           failed: [],
           held: []
         }
@@ -1278,9 +1420,12 @@ export default function App() {
         if (err instanceof HistoryFullError) throw new StorageWriteError(err)
         throw err
       }
+      // Written down first, so the Undo knows them; a window closed in between leaves some out, the result says so,
+      // and the same file adds them.
+      if (x && entry.restore?.expenses && extra.length > 0) await putExpenses(x, entry.restore.expenses.stamp, entry.id)
       return { kind: 'done', batch: entry.id }
     },
-    [activeUserId, portsFor, has008]
+    [activeUserId, portsFor, has008, putExpenses]
   )
 
   /**
@@ -1424,8 +1569,8 @@ export default function App() {
       : !cards.loaded || !expenses.loaded
         ? 'loading'
         : null
-  const editingExpense = expenseSheet?.kind === 'edit' ? (expenses.rows.find((e) => e.id === expenseSheet.id) ?? null) : null
-  const repeatTemplate = expenseSheet?.kind === 'repeat' ? (expenses.rows.find((e) => e.id === expenseSheet.templateId) ?? null) : null
+  const editingExpense = expenseSheet?.kind === 'edit' ? (shownExpenses.find((e) => e.id === expenseSheet.id) ?? null) : null
+  const repeatTemplate = expenseSheet?.kind === 'repeat' ? (shownExpenses.find((e) => e.id === expenseSheet.templateId) ?? null) : null
   const closeExpenseSettings = (): void => {
     setExpenseSettings(null)
     // Back to the sheet the card was added from, with what was typed and the new card chosen.
@@ -1576,8 +1721,9 @@ export default function App() {
         ) : (
           <MoneyContext.Provider value={expenseMoney}>
             {/* The fallback never carries .expenses-view or .exp-bar: tests and the harness wait for the real view. */}
-            <Suspense
-              fallback={
+            <LoadBoundary
+              failed={<PartFailed />}
+              loading={
                 <div className="view-panel expenses-loading" role="tabpanel" id="view-panel-expenses" aria-labelledby="view-tab-expenses" aria-busy="true">
                   <p className="empty-state">{t('exp.loading')}</p>
                 </div>
@@ -1588,7 +1734,7 @@ export default function App() {
                 onPrevMonth={() => setYm((m) => addMonths(m, -1))}
                 onNextMonth={() => setYm((m) => addMonths(m, 1))}
                 onThisMonth={() => setYm(currentMonth())}
-                expenses={expenses.rows}
+                expenses={shownExpenses}
                 month={expenseMonth}
                 cards={cards.rows}
                 budgets={budgets.rows}
@@ -1610,7 +1756,7 @@ export default function App() {
                 onLaterRepeat={handleLaterRepeat}
                 onStopRepeat={(e) => void handleStopRepeat(e)}
               />
-            </Suspense>
+            </LoadBoundary>
           </MoneyContext.Provider>
         )}
 
@@ -1630,7 +1776,8 @@ export default function App() {
             onDelete={handleDelete}
             onClose={(kept) => {
               setDay(null)
-              if (kept) setToast({ kind: 'ok', text: t('draft.kept') })
+              const at = betsLogged.current
+              if (kept) sayAfter({ kind: 'ok', text: t('draft.kept') }, () => betsLogged.current === at)
             }}
           />
         )}
@@ -1647,33 +1794,39 @@ export default function App() {
               quickDraft.current = draft
               if (activeUserId) saveQuickDraft(activeUserId, draft)
             }}
-            onMore={(draft) => {
-              // The full form for the day chosen, with what was typed.
-              const today = draft.date
+            onMore={(draft, typed) => {
+              // The full form for the day chosen, with what was typed. Over one left half filled there, only the boxes
+              // changed here: what the quick add opened with never takes the place of what was typed. A sports bet over a
+              // casino play (or the other way round) brings all of its own: their tags don't mix.
+              const day = draft.date
               if (activeUserId) {
-                saveDayDraft(activeUserId, dayDraftId(today, null), {
-                  savedAt: new Date().toISOString(),
-                  date: today,
-                  editingId: null,
-                  status: 'won',
-                  amount: draft.profit,
-                  stake: draft.stake,
-                  odds: draft.odds,
-                  closing: '',
-                  note: '',
-                  sport: draft.sport,
-                  book: draft.book,
-                  betType: draft.betType
-                })
+                const kept = loadDayDraft(activeUserId, day, null)
+                const { profit, ...boxes } = kept && isCasino(kept.sport) === isCasino(draft.sport) ? typed : draft
+                if (!kept || Object.keys(typed).length > 0) {
+                  const { stake, odds, sport, book, betType } = { ...(kept ?? draft), ...boxes }
+                  saveDayDraft(activeUserId, dayDraftId(day, null), {
+                    ...(kept ?? { status: 'won', closing: '', note: '' }),
+                    savedAt: new Date().toISOString(),
+                    date: day,
+                    editingId: null,
+                    // A result kept there was for its own stake and odds.
+                    amount: profit ?? (kept && kept.stake === stake && kept.odds === odds ? kept.amount : ''),
+                    stake,
+                    odds,
+                    sport,
+                    book,
+                    betType
+                  })
+                }
                 saveQuickDraft(activeUserId, null)
               }
               quickDraft.current = null
               setQuickOpen(false)
-              openDay(today)
+              openDay(day)
             }}
-            onClose={() => {
+            onClose={(saved) => {
               setQuickOpen(false)
-              if (quickDraft.current) setToast({ kind: 'ok', text: t('draft.kept') })
+              if (!saved && quickDraft.current) sayAfter({ kind: 'ok', text: t('draft.kept') }, () => quickDraft.current !== null)
             }}
             userId={activeUserId}
             startKind={quickAs}
@@ -1722,9 +1875,11 @@ export default function App() {
             settings={settings}
             account={{ id: activeUserId, email: activeEmail }}
             oddsFormat={settings.oddsFormat}
-            restoreReady={moves.loaded && settingsLoaded}
-            backupReady={moves.loaded && settingsLoaded && expenses.loaded && cards.loaded && budgets.loaded}
+            betsReady={sync.loaded}
+            restoreReady={sync.loaded && moves.loaded && settingsLoaded}
+            backupReady={sync.loaded && moves.loaded && settingsLoaded && expenses.loaded && cards.loaded && budgets.loaded}
             currencyWritable={has008}
+            expensesHere={expensesHere}
             batches={batches}
             importing={sync.importing}
             live={batchLive}
@@ -1758,7 +1913,14 @@ export default function App() {
 
         {expenseSheet && !editGone && (
           <MoneyContext.Provider value={expenseMoney}>
-            <Suspense fallback={null}>
+            {/* Reloading for it (the app was updated while open), an add comes back open. */}
+            <LoadBoundary
+              onReload={expenseSheet.kind === 'add' ? () => keepIntent(expenseSheet.scan ? 'scan' : 'expense') : undefined}
+              onFail={() => {
+                setExpenseSheet(null)
+                partFailed()
+              }}
+            >
               <ExpenseSheet
                 // A new sheet for each thing it opens on: fresh boxes, fresh stage.
                 key={expenseSheet.kind === 'edit' ? `edit|${expenseSheet.id}` : expenseSheet.kind === 'repeat' ? `repeat|${expenseSheet.templateId}` : 'add'}
@@ -1769,7 +1931,7 @@ export default function App() {
                 startAt={expenseSheet.kind === 'add' && expenseSheet.scan ? 'scan' : undefined}
                 cards={cards.rows}
                 cardsLoaded={cards.loaded}
-                existing={expenses.rows}
+                existing={shownExpenses}
                 last={activeUserId ? loadExpenseLast(activeUserId) : null}
                 currency={settings.expenseCurrency}
                 demo={import.meta.env.MODE === 'demo'}
@@ -1793,18 +1955,23 @@ export default function App() {
                 occurrenceOf={expenseSheet.kind === 'repeat' && repeatTemplate ? { template: repeatTemplate, date: expenseSheet.date } : null}
                 onSetRepeats={handleSheetRepeats}
               />
-            </Suspense>
+            </LoadBoundary>
           </MoneyContext.Provider>
         )}
 
         {expenseSettings && (
           <MoneyContext.Provider value={expenseMoney}>
-            <Suspense fallback={null}>
+            <LoadBoundary
+              onFail={() => {
+                setExpenseSettings(null)
+                partFailed()
+              }}
+            >
               <ExpenseSettings
                 section={expenseSettings}
                 cards={cards.rows}
                 budgets={budgets.rows}
-                expenses={expenses.rows}
+                expenses={shownExpenses}
                 month={expenseMonth}
                 ym={ym}
                 cardsLoaded={cards.loaded}
@@ -1821,7 +1988,7 @@ export default function App() {
                 onSetCurrency={handleSetCurrency}
                 onClose={closeExpenseSettings}
               />
-            </Suspense>
+            </LoadBoundary>
           </MoneyContext.Provider>
         )}
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bet } from '../test-utils'
-import { betsToCsv, parseCsv, parseBetsCsv } from './csv'
+import { betsToCsv, decodeText, parseCsv, parseBetsCsv } from './csv'
+import { normalizeInput } from './validate'
 
 describe('betsToCsv', () => {
   it('writes a header, a BOM and CRLF endings', () => {
@@ -197,6 +198,43 @@ describe('parseBetsCsv', () => {
     expect(rows[0].stake).toBe(100)
     expect(rows[0].odds).toBe(2.5)
     expect(rows[1].amount).toBe(-45)
+  })
+
+  it('reads a decimal comma in money as one, never as a hundred times more', () => {
+    const money = (...cells: string[]): (number | null | undefined)[] => parseBetsCsv(`date,amount\n${cells.map((c) => `2026-04-01,"${c}"`).join('\n')}\n`).rows.map((r) => r.amount)
+    expect(money('12,50', '7,5', '1.234,50', '-3,25', '(4,75)', '€ 8,00')).toEqual([12.5, 7.5, 1234.5, -3.25, -4.75, 8])
+    expect(money('1,234.50', '1,234', '12,345,678', '$2,500')).toEqual([1234.5, 1234, 12345678, 2500])
+    // "1.234" groups thousands only in a file that writes its decimals with a comma.
+    expect(money('1.234', '12.5')).toEqual([1.234, 12.5])
+    expect(money('1.234', '12,5')).toEqual([1234, 12.5])
+    expect(money('1.234.567,8', '-1.234')).toEqual([1234567.8, -1234])
+    // In such a file a comma is always a decimal one, also before three digits (a profit worked out by the sheet).
+    expect(money('22,725', '25,00')).toEqual([22.725, 25])
+    // An amount no one writes that way is reported.
+    const { rows, rejected } = parseBetsCsv('date,amount\n2026-04-01,"1,2345"\n2026-04-01,"1,23,4"\n2026-04-01,"1.2.3"\n2026-04-01,"."\n2026-04-01,"12,"\n')
+    expect(rows).toEqual([])
+    expect(rejected.map((r) => r.key)).toEqual(['csv.amount', 'csv.amount', 'csv.amount', 'csv.amount', 'csv.amount'])
+  })
+
+  it('reads a file saved as Windows-1252 (a spreadsheet’s plain CSV) with its accents', () => {
+    const latin = Uint8Array.from('Fútbol, 5 €', (c) => (c === '€' ? 0x80 : c.charCodeAt(0)))
+    expect(decodeText(latin.buffer)).toBe('Fútbol, 5 €')
+    expect(decodeText(new TextEncoder().encode('Fútbol 🏀').buffer as ArrayBuffer)).toBe('Fútbol 🏀')
+    // One bad byte in a file that says it is UTF-8 is a bad character, not another encoding.
+    expect(decodeText(Uint8Array.from([0xef, 0xbb, 0xbf, 0x64, 0x61, 0x74, 0x65, 0xff]).buffer)).toBe('date\ufffd')
+  })
+
+  it('names the line of the file, past blank lines and notes of several lines', () => {
+    const { rejected, lines } = parseBetsCsv('date,amount,note\n2026-04-01,5,"one\ntwo"\n\nnope,5,x\n2026-04-02,6,y\nnope,7,z')
+    expect(rejected.map((r) => r.line)).toEqual([5, 7])
+    expect(lines).toEqual([2, 6])
+  })
+
+  it('a note cut at its limit never keeps half an emoji, nor a character the database refuses', () => {
+    const { rows } = parseBetsCsv(`date,amount,sport,note\n2026-04-01,5,${'s'.repeat(39)}🏀,${'n'.repeat(499)}🏀\n2026-04-01,5,NBA,a\u0000b\n`)
+    const clean = rows.map((r) => normalizeInput(r))
+    expect([clean[0].sport, clean[0].note]).toEqual(['s'.repeat(39), 'n'.repeat(499)])
+    expect(clean[1].note).toBe('ab')
   })
 
   it('refuses a file with no date column, or neither amount nor status', () => {

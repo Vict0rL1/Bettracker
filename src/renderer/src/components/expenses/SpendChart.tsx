@@ -1,10 +1,11 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, useMemo, useState } from 'react'
 import type { Expense, ExpenseCard } from '../../../../shared/types'
 import { bankrollAxis } from '../../lib/chartView'
 import { daysInMonth, monthInline, type MonthKey } from '../../lib/dates'
 import { useLang } from '../../lib/i18n'
 import { expensesInMonth, spendChartData, wholeMonthPoints } from '../../lib/spend'
 import { loadSpendChartView, saveSpendChartView, type SpendChartView } from '../../lib/view'
+import LoadBoundary from '../LoadBoundary'
 
 // Recharts only loads with the chart (the bets' boot path never pulls it).
 const SpendChartInner = lazy(() => import('./SpendChartInner'))
@@ -45,6 +46,8 @@ export default function SpendChart({ expenses, cards, loaded, cardsLoaded, offli
   const days = daysInMonth(ym)
   const any = useMemo(() => expensesInMonth(expenses, ym).length > 0, [expenses, ym])
   const showBudget = view === 'cumulative' && budget !== null
+  // A card whose refunds outweigh its spending so far can't be stacked with the others: the total is drawn alone.
+  const whole = useMemo(() => view === 'cumulative' && data.cumulative.some((p) => data.series.some((s) => Number(p[s.key] ?? 0) < 0)), [view, data])
 
   // Round ticks from 0 (or the lowest refund dip) to the top of the stack;
   // the budget line is in range in the running-total view.
@@ -74,10 +77,11 @@ export default function SpendChart({ expenses, cards, loaded, cardsLoaded, offli
     body = (
       <>
         <div className="chart-wrap spend-chart-wrap">
-          <Suspense fallback={<div className="chart-empty chart-loading" />}>
+          <LoadBoundary loading={<div className="chart-empty chart-loading" />} failed={<p className="chart-empty chart-offline">{t('chart.offline')}</p>}>
             <SpendChartInner
               view={view}
               series={data.series}
+              whole={whole}
               points={view === 'daily' ? data.daily : cumulative}
               lo={axis.lo}
               hi={axis.hi}
@@ -86,10 +90,10 @@ export default function SpendChart({ expenses, cards, loaded, cardsLoaded, offli
               daysInMonth={days}
               today={today}
             />
-          </Suspense>
+          </LoadBoundary>
         </div>
         <ul className="chart-legend spend-legend">
-          {data.series.map((s) => (
+          {(whole ? [] : data.series).map((s) => (
             <li key={s.key}>
               <span className={`legend-swatch${s.dashed ? ' is-dashed' : ''}`} style={{ ['--swatch' as string]: s.ink }} aria-hidden="true" />
               <span className="spend-legend-name">{s.name ?? t('spend.noCard')}</span>

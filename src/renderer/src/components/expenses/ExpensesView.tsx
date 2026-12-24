@@ -114,7 +114,15 @@ export default function ExpensesView(p: ExpensesViewProps) {
         {/* The arrows come last: the Today chip appearing never moves › under the pointer. */}
         <div className="month-nav exp-month-nav">
           {!onCurrent && (
-            <button type="button" className="chip exp-today" onClick={p.onThisMonth}>
+            <button
+              type="button"
+              className="chip exp-today"
+              onClick={(e) => {
+                // It goes once pressed: the focus stays beside it, on the arrows.
+                e.currentTarget.parentElement?.querySelector<HTMLElement>('.nav-btn')?.focus()
+                p.onThisMonth()
+              }}
+            >
               {t('common.today')}
             </button>
           )}

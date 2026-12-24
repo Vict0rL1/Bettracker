@@ -8,6 +8,8 @@ import type { SpendChartView } from '../../lib/view'
 interface Props {
   view: SpendChartView
   series: SpendSeries[]
+  /** Running total only: draw the total alone, not the cards stacked (one of them is below 0). */
+  whole: boolean
   /** Every day of the month. Cumulative: the running total up to today (all of a past month), then bare days (lib/spend.ts wholeMonthPoints). */
   points: SpendPoint[]
   lo: number
@@ -71,7 +73,7 @@ function DayCursor({ spend, points, top = 0, width = 0, height = 0, payloadIndex
  * Hovering (or tapping) a day shows its tooltip and a quiet cursor; a day
  * after today with nothing on it shows neither.
  */
-export default function SpendChartInner({ view, series, points, lo, hi, ticks, budget, daysInMonth, today }: Props) {
+export default function SpendChartInner({ view, series, whole, points, lo, hi, ticks, budget, daysInMonth, today }: Props) {
   const { t } = useLang()
   const money = useMoney()
   const daily = view === 'daily'
@@ -151,7 +153,7 @@ export default function SpendChartInner({ view, series, points, lo, hi, ticks, b
                 isAnimationActive={false}
               />
             ))
-          : series.map((s) => (
+          : (whole ? [{ key: 'cumulative', ink: series[0]?.ink, dashed: false }] : series).map((s) => (
               // Straight segments: a curve would bend before a day's spending and read as money spent the day before.
               <Area
                 key={s.key}

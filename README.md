@@ -55,10 +55,10 @@ moment you're back online. The header badge tells you where you stand:
 |---|---|
 | 🟢 **Synced** | Everything is saved to the cloud and shared with your other devices |
 | 🟡 **Syncing n…** | Queued changes are being pushed right now |
-| ⚪ **Offline · n queued** | No connection — changes are safe on this device and will sync automatically |
+| 🟠 **Offline · n queued** | No connection — changes are safe on this device and will sync automatically |
 | 🟠 **Retrying · n queued** | Supabase failed for now (a 5xx, a rate limit) — changes are safe on this device and are tried again after a growing wait (1 s, 2 s, 4 s … up to 2 minutes) |
-| 🔴 **Not syncing · n queued** | Supabase refused this app's key or session — changes are safe on this device and sync once that is sorted out |
-| 🔴 **Signed out · n queued** | Your session ended (signing out on another device ends it everywhere) — changes are safe on this device; **Sign in again** sends them |
+| 🟠 **Not syncing · n queued** | Supabase refused this app's key or session — changes are safe on this device and sync once that is sorted out |
+| ⚪ **Signed out · n queued** | Your session ended (signing out on another device ends it everywhere) — changes are safe on this device; **Sign in again** sends them |
 | 🟠 **Update needed · n queued** | Your database is missing a migration — changes are safe on this device and sync as soon as you run it (see [setup](#1-create-the-supabase-project)) |
 
 The count covers every queued change: bets, deposits and withdrawals,
@@ -66,6 +66,10 @@ expenses, cards and budgets. A settings change waiting to sync shows on the
 badge too (without a count).
 A request the server never answers is given up after 30 seconds, as if the
 connection had dropped, and tried again later.
+**Updates.** A new version is picked up by itself when the app opens, or when
+you come back to it with nothing open or half typed; what you are doing is
+never interrupted for it.
+
 Signing out removes that device's local copy (cache, queued changes and
 refused ones); anything already synced stays safe in your Supabase project.
 While changes are still queued or refused, **Sign out** asks you to click
@@ -106,8 +110,8 @@ Small things that add up: a **light theme** (in the menu ☰ — it follows your
 OS until you pick one, then stays put), **search and filters** over your history
 with paging, a balance chart you can flip between **all time and the selected
 month**, the interface in **English or Spanish** (the menu switches it;
-it follows your browser until you pick one, then stays put; validation and
-sync error messages stay in English), and
+it follows your browser until you pick one, then stays put; what Supabase
+itself answers, and the hint about a missing migration, stay in English), and
 keyboard shortcuts — `←`/`→` to change month, `T` to log today (an expense,
 in the Expenses view), `Esc` to close a dialog.
 
@@ -301,7 +305,8 @@ email and a password of 6 or more characters sign you back in. The
 
 **Load sample data**, in the same bar, fills the demo so you can look at the
 app full before putting anything real in it: two months of a made-up
-person's bets (sixty, with a starting bankroll and a deposit) and everyday
+person's bets (sixty-six, six of them casino plays, with a starting bankroll
+and a deposit) and everyday
 expenses in Canadian dollars (two cards, some paid in US dollars with their
 rate, a refund, rows read by AI, four budgets with one near its limit and
 one over, and subscriptions that repeat every month, one of them still to
@@ -578,7 +583,8 @@ saying how many are selected and how many of those the filters hide, to
 pending ones as won / lost / push / void (a win whose profit can't be worked
 out, with no odds or a free bet, and a loss without a stake are skipped) or
 **delete** them (click twice: the button says how many). Every delete
-— single or bulk — and every bulk edit shows an **Undo** in its toast. Undo
+— single or bulk —, every bulk edit and every bet settled in one tap shows an
+**Undo** in its toast, and no other message takes its place while it is there. Undo
 writes the previous values back through the same outbox, so it works offline
 and syncs like any other change; a restored bet keeps its id but gets a new
 "logged at" time.
@@ -685,7 +691,8 @@ repeat every month need 010 as well.
   CLP, PEN and more). Its code stands next to the month's title and amounts
   are written with its short symbol (`$16.80` for Canadian dollars too).
   Changing it converts nothing: the same numbers are shown with the new
-  symbol. Bets stay in dollars, and units never apply to expenses.
+  symbol, except an expense that was paid in that very currency, which shows
+  what you paid. Bets stay in dollars, and units never apply to expenses.
 - **Other currencies** — an expense can be paid in a currency that isn't
   yours: pick it next to the amount, and the app converts it (see
   [Other currencies and exchange rates](#other-currencies-and-exchange-rates)).
@@ -704,7 +711,9 @@ repeat every month need 010 as well.
   of a series and of each month's one (a screen reader hears "repeats
   monthly"). Opening one of those, the box is the series': unticking it
   stops it.
-  Delete this month's one and the line comes back (Not now hides it). It
+  Delete this month's one and the line comes back (Not now hides it). Two
+  devices that add the same month's meet on one row, and one already there when
+  you save is said instead of added twice. It
   needs migration 010; without it the box isn't there and the sheet says so.
 - **The month** — four figures in one strip: what was spent, what is left of
   the budget, each card's share and the daily average. Under what was spent,
@@ -957,7 +966,7 @@ billed at that model's rates; the function logs it (`fallback: true`).
 
 From the device, through the function, to Anthropic under your API key: the
 image (re-encoded as a JPEG, which drops the location and camera details),
-your cards' names and last 4 digits (to match the card; never their ids),
+your cards' names, type (credit or debit) and last 4 digits (to match the card; never their ids),
 today's date, your time zone, the expenses' currency and the app's language.
 The function stores nothing and logs only codes, sizes, timings and token
 counts, never the image, an amount or a merchant. The app keeps nothing of
@@ -1016,8 +1025,9 @@ Bettracker/
         └── components/         # HeroStats, CalendarView, BalanceChart, Breakdown, … (expenses/: the Expenses view)
 ```
 
-**Stats.** One grouping pass per render feeds the calendar, the stat cards and
-the chart. ROI is computed only over bets that recorded a stake — an unknown
+**Stats.** The bets are grouped by day once for the calendar and once, over the
+chosen range, for the stat cards and the chart; both are remembered until the
+bets or the range change. ROI is computed only over bets that recorded a stake — an unknown
 stake is excluded rather than treated as `0` (which would send ROI to infinity)
 or as the profit (which would invent data). Wherever a figure covers a subset,
 the UI says so: the ROI card reads "4 of 5 bets with a stake", and a breakdown
@@ -1174,9 +1184,7 @@ and `fxRate`, and every expense its `repeats` and `repeatOf`, which a backup
 from before them simply lacks). It is
 offered once all of that has loaded on the device. The expense lists came
 later and are optional, so a backup from before them still restores, and an
-older version of the app reads a new backup and ignores them. **This version
-can't restore expenses, cards or budgets yet**: the restore says how many the
-file holds and leaves them there. **Restore** checks the whole file first (a
+older version of the app reads a new backup and ignores them. **Restore** checks the whole file first (a
 file that isn't a backup, or comes from a newer version, is refused; an
 entry that fails the app's checks is left out and listed) and then shows
 what it would do. A restore only adds: a bet or deposit already here (same
@@ -1184,6 +1192,12 @@ id) stays as it is now, even if the backup has it differently, so restoring
 the same file twice adds nothing the second time, and one deleted since
 comes back. A backup of another account gets new ids, and its bets that
 look like bets here are offered as possible duplicates, skipped unless kept.
+Expenses, cards and budgets follow the same rules, once they have loaded on
+the device: each comes back with its card, its series and what was paid in
+another currency; from another account, a card or an expense like one here is
+taken for that one, and a budget goes in only where you have none for the same
+thing. Amounts are never converted: if the backup's currency isn't yours, the
+review says so. A backup with expenses that repeat waits for migration 010.
 The settings are replaced only when asked (the expenses' currency only
 once the device has seen migration 008 working, since a database without it
 would refuse the whole change). A restore can be undone like an import.
@@ -1214,8 +1228,9 @@ and common aliases from other trackers are accepted (`day`, `p/l`, `profit`,
 from before odds and statuses existed import unchanged — the status is what
 the amount implies. The import reports how many rows came without a stake,
 since those stay out of ROI. Values may
-carry currency symbols, thousands separators, or parenthesised negatives
-(`"$1,234.50"`, `(45.00)`). Odds and closing odds may be decimal (`1.91`,
+carry currency symbols, thousands separators, a decimal comma, or parenthesised
+negatives (`"$1,234.50"`, `1.234,50`, `12,50`, `(45.00)`), and the file may be
+UTF-8 or a spreadsheet's plain Windows one. Odds and closing odds may be decimal (`1.91`,
 `2,50`), American (`+150`, `-110`, `-110.00`, `+2,500`) or fractional (`3/2`,
 `10:11`, `100-1`); they are stored as decimal either way. A whole number from
 100 up, like `150` or `150.00`, could be +150 with its plus sign dropped

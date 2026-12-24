@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { moneyFormat, scaledFormat } from './format'
-import { bankrollAxis, loadChartView, niceScale, saveChartView, withOpening, xTicks, yAxisFor, type ChartPoint } from './chartView'
+import { labelsByMonth, bankrollAxis, loadChartView, niceScale, saveChartView, withOpening, xTicks, yAxisFor, type ChartPoint } from './chartView'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => vi.restoreAllMocks())
@@ -155,5 +155,16 @@ describe('yAxisFor — the axis of either view, on round ticks', () => {
   it('bankroll: a flat series has room in its domain too', () => {
     const flat = yAxisFor('bankroll', [pt('2026-03-01', 1000, { funded: 1000 }), pt('2026-03-02', 1000, { funded: 1000 })], false)
     expect(flat.domain[0]).toBeLessThan(flat.domain[1])
+  })
+})
+
+describe('labelsByMonth', () => {
+  const span = (from: string, to: string) => labelsByMonth([{ date: from }, { date: to }])
+  it('keeps the days over a New Year, and names the year only over a year or so', () => {
+    expect(span('2026-12-31', '2027-01-12')).toBe(false)
+    expect(span('2026-10-01', '2027-04-30')).toBe(false)
+    expect(span('2026-02-01', '2027-01-15')).toBe(true)
+    expect(span('2026-01-01', '2026-01-01')).toBe(false)
+    expect(labelsByMonth([])).toBe(false)
   })
 })

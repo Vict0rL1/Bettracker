@@ -108,6 +108,8 @@ export interface BankrollPoint {
   dayTotal: number
   /** The day's deposits less withdrawals. */
   moved: number
+  /** Money moved that day, but as much came out as went in (`moved` is 0). */
+  evenMoves?: true
   /** start + moves to date: the "Deposited" line. */
   funded: number
   /** The point before the first day shown, carrying everything earlier. */
@@ -127,17 +129,21 @@ export interface BankrollPoint {
  * The last point with no bounds is bankrollNow's `current` and `funded`.
  */
 export function bankrollSeries(bets: readonly Bet[], moves: readonly BankrollMove[], start: number, bounds?: Bounds): BankrollPoint[] {
-  const days = new Map<string, { plC: number; movedC: number }>()
-  const day = (date: string): { plC: number; movedC: number } => {
+  const days = new Map<string, { plC: number; movedC: number; moves: number }>()
+  const day = (date: string): { plC: number; movedC: number; moves: number } => {
     let d = days.get(date)
     if (!d) {
-      d = { plC: 0, movedC: 0 }
+      d = { plC: 0, movedC: 0, moves: 0 }
       days.set(date, d)
     }
     return d
   }
   for (const b of bets) if (b.status !== 'pending') day(b.date).plC += toCents(b.amount ?? 0)
-  for (const m of moves) day(m.date).movedC += toCents(m.amount)
+  for (const m of moves) {
+    const d = day(m.date)
+    d.movedC += toCents(m.amount)
+    d.moves++
+  }
 
   const from = bounds?.from ?? null
   const to = bounds?.to ?? null
@@ -160,7 +166,7 @@ export function bankrollSeries(bets: readonly Bet[], moves: readonly BankrollMov
     }
     fundedC += d.movedC
     plC += d.plC
-    points.push({ date, balance: toDollars(fundedC + plC), dayTotal: toDollars(d.plC), moved: toDollars(d.movedC), funded: toDollars(fundedC) })
+    points.push({ date, balance: toDollars(fundedC + plC), dayTotal: toDollars(d.plC), moved: toDollars(d.movedC), ...(d.moves > 0 && d.movedC === 0 ? { evenMoves: true as const } : {}), funded: toDollars(fundedC) })
   }
   return points
 }

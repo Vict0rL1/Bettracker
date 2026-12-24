@@ -26,8 +26,8 @@ export function lossState(monthTotal: number, limit: number | null): LossState {
   return { level, loss, limit, ratio }
 }
 
-/** A dismissal is per month and per level, so the banner returns next month and when the next line is crossed. */
-export const dismissKey = (ym: MonthKey, level: LossLevel): string => `${monthPrefix(ym)}:${level}`
+/** A dismissal is per month, level and limit: the banner returns next month, when the next line is crossed, and for a limit changed since. */
+export const dismissKey = (ym: MonthKey, level: LossLevel, limit: number | null): string => `${monthPrefix(ym)}:${level}:${limit ?? ''}`
 
 const KEY = 'bettracker:loss-dismissed'
 

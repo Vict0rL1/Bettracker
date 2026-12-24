@@ -110,10 +110,27 @@ export function pasteIsTyping(target: PasteTarget | null, types: readonly string
 }
 
 /**
+ * A saved expense as it reads in today's main currency. Changing the main
+ * currency converts nothing, but one paid in the currency that is now the
+ * main one says exactly what it cost in it: 20.00 CAD, not the 14.25 it was
+ * converted to while the main currency was the US dollar.
+ */
+export const inMain = (e: Expense, main: string): Expense =>
+  e.originalAmount !== null && e.originalCurrency === main ? { ...e, amount: e.originalAmount, originalAmount: null, originalCurrency: null, fxRate: null } : e
+
+/**
+ * An edit of an expense shown as inMain has it, as it is saved: with the same
+ * amount, what it was converted to then stays with it (the main currency can
+ * be changed back); with another, it is an expense of the main currency.
+ */
+export const keepOriginal = (input: ExpenseInput, saved: Expense | null, main: string): ExpenseInput =>
+  saved !== null && saved.originalCurrency === main && !input.originalCurrency && input.amount === saved.originalAmount
+    ? { ...input, amount: saved.amount, originalAmount: saved.originalAmount, originalCurrency: saved.originalCurrency, fxRate: saved.fxRate }
+    : input
+
+/**
  * Whether a saved expense is shown as paid in another currency: it has an
- * original, and that original is not in today's main currency (the main
- * currency was changed since, which converts nothing: the expense then
- * reads as one of the main currency, by its amount).
+ * original, and that original is not in today's main currency (see inMain).
  */
 export const paidInAnother = (e: Pick<Expense, 'originalAmount' | 'originalCurrency' | 'fxRate'>, main: string): e is { originalAmount: number; originalCurrency: string; fxRate: number } =>
   e.originalAmount !== null && e.originalCurrency !== null && e.fxRate !== null && e.originalCurrency !== main

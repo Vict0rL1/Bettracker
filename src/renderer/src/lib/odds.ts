@@ -92,5 +92,33 @@ export function parseOdds(text: string, format: OddsFormat): number | null {
   return n > 1 ? n : null
 }
 
+const thousandths = (n: number): number => Math.round(n * 1000)
+
+/**
+ * The exact price behind a stored one. The database keeps 3 decimals, so -110
+ * (1.90909…) is stored as 1.909 and $110 on it would win $99.99. When only
+ * one price of the user's format is stored that way, it is the one they typed.
+ * When several are (-319 and -320 are both 1.313; 6/13 and 43/93, 1.462), the
+ * stored price stands: a guess could be further off than it is.
+ */
+export function exactOdds(stored: number | null, format: OddsFormat): number | null {
+  if (stored === null || format === 'decimal') return stored
+  const candidates = new Set<number>()
+  if (format === 'american') {
+    const near = toAmerican(stored)
+    for (const a of [near - 1, near, near + 1]) {
+      const price = fromAmerican(a)
+      if (price !== null && thousandths(price) === thousandths(stored)) candidates.add(price)
+    }
+  } else {
+    for (let d = 1; d <= 100; d++) {
+      const price = 1 + Math.round((stored - 1) * d) / d
+      // 10/11, 20/22 and 30/33 are one price.
+      if (thousandths(price) === thousandths(stored) && ![...candidates].some((c) => Math.abs(c - price) < 1e-9)) candidates.add(price)
+    }
+  }
+  return candidates.size === 1 ? [...candidates][0] : stored
+}
+
 /** The probability a decimal price implies, as a fraction of 1. */
 export const impliedProbability = (decimal: number): number => 1 / decimal
