@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DEFAULT_SETTINGS,
   type BankrollMove,
@@ -24,6 +24,7 @@ import ViewTabs from './components/ViewTabs'
 import type { ExpenseSettingsSection } from './components/expenses/ExpensesView'
 import HeroStats, { AdvancedSection, AdvancedStats, KeyStats } from './components/HeroStats'
 import HistoryTable from './components/HistoryTable'
+import LoadBoundary, { PartFailed } from './components/LoadBoundary'
 import LossBanner from './components/LossBanner'
 import PendingPanel from './components/PendingPanel'
 import QuickAdd from './components/QuickAdd'
@@ -107,7 +108,7 @@ import type { PreparedImage } from './lib/scanImageDom'
 import { cardBudget, monthSpend } from './lib/spend'
 import { budgetId } from './lib/stableId'
 import { loadView, saveView, type AppView } from './lib/view'
-import { intentView, settleIntent, startIntent, type AddIntent } from './lib/intent'
+import { intentView, keepIntent, settleIntent, startIntent, type AddIntent } from './lib/intent'
 import { isCasinoBet, type QuickKind } from './lib/casino'
 import type { RepeatBox } from './components/expenses/ExpenseSheet'
 
@@ -229,6 +230,8 @@ export default function App() {
     },
     [t]
   )
+  /** A dialog's file didn't load (see LoadBoundary): it closes, and a reload is offered. */
+  const partFailed = (): void => setToast({ kind: 'error', text: t('load.failed'), action: { label: t('load.reload'), onClick: () => window.location.reload() } })
   const showNotice = useCallback((code: 'conflict') => setToast({ kind: 'ok', text: t(`toast.${code}`) }), [t])
 
   // What the server made of an import's or a restore's changes, into its
@@ -1576,8 +1579,9 @@ export default function App() {
         ) : (
           <MoneyContext.Provider value={expenseMoney}>
             {/* The fallback never carries .expenses-view or .exp-bar: tests and the harness wait for the real view. */}
-            <Suspense
-              fallback={
+            <LoadBoundary
+              failed={<PartFailed />}
+              loading={
                 <div className="view-panel expenses-loading" role="tabpanel" id="view-panel-expenses" aria-labelledby="view-tab-expenses" aria-busy="true">
                   <p className="empty-state">{t('exp.loading')}</p>
                 </div>
@@ -1610,7 +1614,7 @@ export default function App() {
                 onLaterRepeat={handleLaterRepeat}
                 onStopRepeat={(e) => void handleStopRepeat(e)}
               />
-            </Suspense>
+            </LoadBoundary>
           </MoneyContext.Provider>
         )}
 
@@ -1758,7 +1762,14 @@ export default function App() {
 
         {expenseSheet && !editGone && (
           <MoneyContext.Provider value={expenseMoney}>
-            <Suspense fallback={null}>
+            {/* Reloading for it (the app was updated while open), an add comes back open. */}
+            <LoadBoundary
+              onReload={expenseSheet.kind === 'add' ? () => keepIntent(expenseSheet.scan ? 'scan' : 'expense') : undefined}
+              onFail={() => {
+                setExpenseSheet(null)
+                partFailed()
+              }}
+            >
               <ExpenseSheet
                 // A new sheet for each thing it opens on: fresh boxes, fresh stage.
                 key={expenseSheet.kind === 'edit' ? `edit|${expenseSheet.id}` : expenseSheet.kind === 'repeat' ? `repeat|${expenseSheet.templateId}` : 'add'}
@@ -1793,13 +1804,18 @@ export default function App() {
                 occurrenceOf={expenseSheet.kind === 'repeat' && repeatTemplate ? { template: repeatTemplate, date: expenseSheet.date } : null}
                 onSetRepeats={handleSheetRepeats}
               />
-            </Suspense>
+            </LoadBoundary>
           </MoneyContext.Provider>
         )}
 
         {expenseSettings && (
           <MoneyContext.Provider value={expenseMoney}>
-            <Suspense fallback={null}>
+            <LoadBoundary
+              onFail={() => {
+                setExpenseSettings(null)
+                partFailed()
+              }}
+            >
               <ExpenseSettings
                 section={expenseSettings}
                 cards={cards.rows}
@@ -1821,7 +1837,7 @@ export default function App() {
                 onSetCurrency={handleSetCurrency}
                 onClose={closeExpenseSettings}
               />
-            </Suspense>
+            </LoadBoundary>
           </MoneyContext.Provider>
         )}
 

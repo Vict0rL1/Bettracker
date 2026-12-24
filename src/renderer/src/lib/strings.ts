@@ -158,6 +158,12 @@ export const en = {
   'cal.pushTip': 'Push',
   'cal.emptyTip': 'no bets — click to log',
 
+  // A part of the app that couldn't load, and the whole app failing
+  'load.failed': 'This part of the app couldn’t load. Check the connection and reload.',
+  'load.reload': 'Reload',
+  'load.appFailed': 'Something went wrong',
+  'load.appFailedText': 'What you had saved is safe. Reload to carry on.',
+
   // Chart
   'chart.title': 'Balance',
   'chart.range': 'Chart range',
@@ -1297,6 +1303,11 @@ export const es: Record<StringKey, string> = {
   'cal.openCell': 'ABIERTO',
   'cal.pushTip': 'Push',
   'cal.emptyTip': 'sin apuestas — pulsa para registrar',
+
+  'load.failed': 'Esta parte de la app no se pudo cargar. Comprueba la conexión y recarga.',
+  'load.reload': 'Recargar',
+  'load.appFailed': 'Algo ha fallado',
+  'load.appFailedText': 'Lo que ya habías guardado está a salvo. Recarga para seguir.',
 
   'chart.title': 'Balance',
   'chart.range': 'Rango del gráfico',

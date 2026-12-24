@@ -5158,6 +5158,20 @@ tr.is-pending td:first-child {
   }
 }
 
+/* ---------- a view that couldn't load ---------- */
+.part-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-2);
+}
+
+.part-failed p {
+  margin: 0;
+}
+
 /* ---------- first steps ---------- */
 .first-run {
   display: flex;

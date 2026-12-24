@@ -1,10 +1,11 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, useMemo, useState } from 'react'
 import type { Expense, ExpenseCard } from '../../../../shared/types'
 import { bankrollAxis } from '../../lib/chartView'
 import { daysInMonth, monthInline, type MonthKey } from '../../lib/dates'
 import { useLang } from '../../lib/i18n'
 import { expensesInMonth, spendChartData, wholeMonthPoints } from '../../lib/spend'
 import { loadSpendChartView, saveSpendChartView, type SpendChartView } from '../../lib/view'
+import LoadBoundary from '../LoadBoundary'
 
 // Recharts only loads with the chart (the bets' boot path never pulls it).
 const SpendChartInner = lazy(() => import('./SpendChartInner'))
@@ -74,7 +75,7 @@ export default function SpendChart({ expenses, cards, loaded, cardsLoaded, offli
     body = (
       <>
         <div className="chart-wrap spend-chart-wrap">
-          <Suspense fallback={<div className="chart-empty chart-loading" />}>
+          <LoadBoundary loading={<div className="chart-empty chart-loading" />} failed={<p className="chart-empty chart-offline">{t('chart.offline')}</p>}>
             <SpendChartInner
               view={view}
               series={data.series}
@@ -86,7 +87,7 @@ export default function SpendChart({ expenses, cards, loaded, cardsLoaded, offli
               daysInMonth={days}
               today={today}
             />
-          </Suspense>
+          </LoadBoundary>
         </div>
         <ul className="chart-legend spend-legend">
           {data.series.map((s) => (
