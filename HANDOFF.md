@@ -1,18 +1,10 @@
 # BetTracker · Handoff
 
-Estado a fecha 2026-10-11. Este repositorio contiene solo BetTracker: su
-código, sus migraciones, sus tests y su CI. El CI corre aquí desde 2084828
-(antes, en el repositorio de origen) y todo PR tiene que pasarlo entero:
-typecheck, tests unitarios, build, esquema SQL y la suite e2e.
-
-## Origen
-
-Hasta el 2026-10-09 BetTracker vivía en la carpeta `bettracker/` del
-repositorio `Vict0rL1/s`. Se movió aquí con todo su historial: los mismos
-commits, mensajes, fechas y autores, con el contenido idéntico al de la rama
-`claude/bettracker-deleted-knaa6m` de `s`. Al pasar de la carpeta a la raíz
-cambian los identificadores de los commits; los originales siguen en `s`, y
-la conversación de revisión sigue en el PR #10 de `s`, ya cerrado.
+Estado a 2026-12-24. Este repositorio contiene solo BetTracker: su código, sus
+migraciones, sus tests y su CI. Lo que hace la app y cómo se instala está en
+el `README.md`; aquí están las reglas, las decisiones y su porqué. (Hasta
+octubre de 2026 vivía en la carpeta `bettracker/` del repositorio
+`Vict0rL1/s`; se movió con todo su historial.)
 
 ## Reglas del proyecto
 
@@ -36,203 +28,51 @@ Las fijó el dueño del proyecto y siguen vigentes:
 - Tras cada bloque de trabajo: `npm test`, `npm run build` y la suite e2e en
   verde, commit con mensaje claro y un informe corto (qué cambió, cómo se
   probó, dudas).
+- **Menos es más.** Sin páginas, gráficos, indicadores ni dependencias
+  nuevas porque sí; el + redondo es el único botón de añadir.
+- **El color es solo para el dinero** (verde gana, rojo pierde, ámbar espera);
+  todo lo demás va en tintas neutras (`docs/design-2026-11.md`).
+- Publica el dueño, a mano. Ningún secreto en el repositorio ni en una
+  variable `VITE_`.
 
 ## Qué hay que hacer a mano
 
-Antes que nada, **las reglas de `main` en GitHub** (Settings → Rules →
-Rulesets): exigen los checks `check`, `e2e (celular)`, `e2e (celular-pequeno)`,
-`e2e (escritorio)` y `deploy-preview / Cloudflare Pages`, que son de otro
-proyecto; el CI de este repositorio no los produce, así que ningún PR puede
-fusionarse. Hay que cambiarlos por los de este CI: `Secretos`,
-`Tests y build`, `Esquema SQL` y `e2e con Playwright`.
+Todo está paso a paso en el README; el orden importa:
 
-Luego, por este orden (ver "Orden de despliegue seguro" justo debajo):
+1. **Migraciones**, en el editor SQL de Supabase, de la 002 a la 010 en orden.
+   Para saber cuáles faltan, pegar `supabase/check_migrations.sql` (solo lee y
+   contesta «yes» o «NO»). `supabase/schema.sql` es lo mismo en un solo
+   archivo. Todas son aditivas y se pueden repetir.
+2. **Lectura con IA (opcional)**: la Edge Function `extract-expenses`, con la
+   clave de Anthropic solo en sus secretos y la lista `EXTRACT_ALLOWED_USERS`
+   (README, «AI reading of receipts»). Solo hay que volver a desplegarla cuando
+   cambia algo bajo `supabase/functions/`.
+3. **Publicar**: `npm run build` y arrastrar `dist/` a la página **Deploys** del
+   sitio de Netlify que ya existe; soltarlo en la lista de sitios crea otro con
+   otra dirección, y la app instalada seguiría apuntando a la antigua. En
+   Supabase, Authentication → URL Configuration, la dirección publicada va en
+   **Site URL** (de ella dependen los correos de confirmación y de contraseña).
+4. **Los dispositivos se actualizan solos** al abrir la app, o al volver a ella
+   sin nada a medias (`lib/appUpdate.ts`). El escritorio se reinstala.
 
-1. **Migraciones en Supabase**, en el SQL editor del proyecto:
-   `supabase/migrations/002_stake_and_tags.sql` → `003_odds_and_status.sql`
-   → `004_user_settings_and_closing_odds.sql` → `005_bankroll_moves.sql`
-   (la 005, ingresos y retiradas, no depende de la 004: pueden ir en
-   cualquier orden) → `006_lost_free_bets.sql` (después de la 003: solo
-   sustituye su trigger para que una apuesta gratis perdida, stake 0 y
-   resultado 0, siga perdida al editarla; sin ella todo funciona, pero esa
-   edición la convierte en push) → `007_deleted_rows.sql` (después de la
-   005: una fila borrada ya no vuelve cuando otro dispositivo reenvía un alta
-   cuya respuesta se perdió; sin ella todo funciona, pero ese reintento la
-   resucita) → `008_expenses.sql` (después de la 007 y la 004, y se para con
-   un mensaje si falta alguna: las tablas de gastos, tarjetas y presupuestos
-   mensuales y la moneda de los gastos en `user_settings`; sin ella las
-   apuestas funcionan igual, y la vista Gastos avisa y guarda lo que se añada
-   en el dispositivo) → `009_expense_original_currency.sql` (después de la
-   008, y se para con un mensaje si falta: tres columnas en `expenses` para un
-   gasto pagado en otra moneda, lo pagado, su moneda y la tasa; sin ella todo
-   se ve y los presupuestos y la moneda funcionan, pero cada gasto que se
-   añada o edite espera en el dispositivo como «Falta actualizar», y la vista
-   Gastos dice qué archivo falta) → `010_recurring_expenses.sql` (después de
-   la 008, y se para con un mensaje si falta: dos columnas en `expenses` para
-   los gastos que se repiten cada mes, `repeats` y `repeat_of`; sin ella todo
-   funciona como antes y nada espera, solo falta la casilla «Se repite cada
-   mes», y la hoja de gasto dice qué archivo falta). Todas son aditivas y
-   re-ejecutables (`if not exists`, `drop … if exists` antes de cada
-   constraint, policy y trigger). `supabase/schema.sql` contiene lo mismo acumulado por si
-   prefieres ejecutar un solo archivo. La 001 ya estaba aplicada antes de
-   este trabajo. **Para saber cuáles faltan**: pegar
-   `supabase/check_migrations.sql` en el editor SQL; solo lee, y lista de la
-   002 a la 010 con «yes» o «NO».
-2. **Lectura con IA (opcional)**, después de la 008 y la 009 y antes de
-   publicar la app. Es la Edge Function `extract-expenses`; se despliega con la CLI de
-   Supabase desde la raíz del repositorio (todo lo que necesita está bajo
-   `supabase/functions`: su `index.ts` y `_shared/expenseExtraction.ts`, copia
-   exacta de `src/shared/expenseExtraction.ts` que escribe `npm run
-   sync:function` y vigila un test). Los secretos también se pueden poner en
-   el panel (Edge Functions → Secrets).
-   Pasos, coste y privacidad en el README, «AI reading of receipts
-   (optional)»; en corto:
+### Si una migración falta
 
-   ```bash
-   npx supabase@3.2.0 login
-   # supabase/functions/.env (ignorado por git), con:
-   #   ANTHROPIC_API_KEY=<clave de un workspace de Anthropic solo para esto, con límite de gasto mensual>
-   #   EXTRACT_ALLOWED_USERS=<tu id de usuario de Supabase>
-   npx supabase@3.2.0 secrets set --remote=<ref> --env-file supabase/functions/.env
-   rm supabase/functions/.env
-   npx supabase@3.2.0 functions deploy extract-expenses --remote=<ref> --no-verify-jwt
-   ```
+Migrar antes de publicar es lo cómodo, pero al revés tampoco se pierde nada: lo
+que la base no puede aceptar espera en el dispositivo («Falta actualizar · n en
+cola»), con un aviso por episodio, y sale solo en cuanto corre la migración. No
+hay que cerrar sesión entretanto: borra la cola.
 
-   `EXTRACT_ALLOWED_USERS` es la lista de quién puede escanear (ids, o
-   correos confirmados, separados por comas). Sin ella nadie puede; `*` deja
-   a cualquier usuario con sesión, y nunca debe usarse con el registro
-   abierto (Authentication → Sign In / Providers → «Allow new users to sign
-   up»). La clave va solo en los secretos de la función: nunca en `.env` ni
-   en una variable `VITE_` (el build se para si la ve). El límite de gasto
-   del workspace es el único tope duro. Sin desplegar la función, escanear
-   dice que la lectura con IA no está configurada y escribir el gasto a mano
-   funciona. La CLI 3.2.0 acepta `supabase/config.toml` (comprobado en la
-   etapa 2) y los parámetros de arriba (etapa 4); no se ha desplegado nada.
-   **Si la función ya estaba desplegada, hay que volver a desplegarla** (el
-   mismo `functions deploy`, sin tocar los secretos) para que lea la moneda
-   de cada gasto y lo cobrado en la moneda principal: la función de antes
-   sigue funcionando con la app nueva, pero da una sola moneda por imagen.
-   Una app de antes con la función nueva también funciona (ver
-   `docs/expenses-2026-11.md`, «La moneda de cada gasto»).
-3. **Despliegue**, después de las migraciones. Si la PWA está en Vercel, en
-   el proyecto que ya existe: Settings → Git, conectar este repositorio y
-   poner el directorio raíz en `/`. Así se conservan el dominio y las
-   variables. Un dominio nuevo dejaría la app instalada en el móvil apuntando
-   al viejo, con lo guardado sin conexión allí, y obligaría a cambiar las URL
-   de redirección en Supabase Auth. En Supabase, Authentication → URL
-   Configuration: **Site URL** = la dirección de la app publicada, y en
-   **Redirect URLs** las demás desde las que te registres
-   (`http://localhost:5173`); si no, el correo de confirmación lleva a
-   `http://localhost:3000` (la cuenta queda confirmada igual). La misma
-   regla vale para el enlace de **¿Olvidaste la contraseña?**: comprobar
-   en Supabase que la dirección publicada está en Site URL o en Redirect
-   URLs y que la plantilla **Reset Password** (Authentication → Emails)
-   está activa. El correo integrado de Supabase envía muy pocos mensajes
-   por hora: para uso real, configurar SMTP. Nada de esto se ha probado
-   contra el proyecto real (no hay acceso desde aquí y no se enviaron
-   correos): está pendiente una prueba en vivo. Si está en
-   Netlify subida a mano (Netlify Drop): `npm run build` con el `.env` bueno
-   y arrastrar `dist/` a
-   la página **Deploys** del sitio que ya existe; soltarlo en la lista de
-   sitios crea otro, con otra dirección. El build comprueba antes la URL y
-   la clave (ver "Decisiones"). El instalador de escritorio se construye
-   con `npm run build:desktop`.
-4. **Actualizar cada dispositivo**: la PWA se actualiza sola al abrirla con
-   conexión (una recarga basta); el escritorio hay que reinstalarlo.
-5. **Revisar la feature 4** (unidades y bankroll, su propio PR) y las
-   preguntas que deja abiertas: ver "Feature 4 · preguntas abiertas"
-   abajo.
+| Falta | Qué pasa |
+| --- | --- |
+| 003, 004 | Altas y ediciones de apuestas esperan. Un trigger de la 003 deja que una app antigua siga escribiendo. |
+| 005 | Ingresos y retiradas esperan; el bankroll cuenta sin ellos. |
+| 006 | Editar una apuesta gratis perdida la convierte en push. |
+| 007 | Un alta reintentada puede resucitar una fila borrada en otro dispositivo. |
+| 008 | La vista Gastos avisa y guarda en el dispositivo; presupuestos y moneda, desactivados. |
+| 009 | Altas y ediciones de gastos esperan; la vista dice qué archivo falta. |
+| 010 | Nada espera: solo falta la casilla «Se repite cada mes», y una copia con gastos que se repiten no se restaura hasta que corre. |
 
-### Orden de despliegue seguro
-
-- **Migrar antes de desplegar.** La versión desplegada hoy no conoce
-  `status` y la 003 lo hace obligatorio. Para que siga funcionando, la 003
-  crea un trigger (`entries_status_from_amount`): a un alta sin `status` le
-  pone el que implica su importe (la misma regla del backfill), y a una
-  edición que cambia el importe sin tocar un `status` que ya no encaja se lo
-  recalcula. Lo que envía la versión nueva siempre encaja (valida el signo
-  del importe ya redondeado a céntimos, como se guarda), así que no lo toca.
-  Así, entre las migraciones y el despliegue, los dispositivos con la
-  versión antigua siguen guardando sin perder nada.
-- **Si se invierte el orden, tampoco se pierde nada.** La versión nueva
-  contra una base sin migrar no puede dar altas ni editar (cada alta o
-  edición lleva `closing_odds`, de la 004; los borrados sí pasan), pero ya
-  no tira esas operaciones: las deja en la cola del dispositivo, como sin
-  conexión, con la insignia "Falta actualizar · n en cola" y un aviso (una
-  vez por cola, la de apuestas y la de ajustes, no en cada reintento), y
-  las envía solas en cuanto corren las
-  migraciones (reintenta cada 20 s, al volver la conexión y al volver a la
-  app). Un ajuste cambiado entretanto espera igual: el diálogo de ajustes lo
-  dice y la insignia muestra "Falta actualizar". Mientras tanto, no cerrar
-  sesión en ese dispositivo: cerrar sesión borra su cola.
-- **La 005 tampoco es necesaria para arrancar.** Sin ella, leer los
-  ingresos y retiradas encuentra la tabla ausente y no es un error: el
-  servidor no tiene ninguno todavía (el bankroll cuenta solo el inicial y
-  las apuestas resueltas), no sale aviso, y la app vuelve a leer cada 20 s
-  para notar la migración. Un ingreso o una retirada hechos entretanto se
-  quedan en su propia cola ("Falta actualizar · n en cola", aviso una vez)
-  sin frenar la de apuestas, y se envían en cuanto corre la 005. Cerrar
-  sesión con cambios en cola pide un segundo clic, porque los borra del
-  dispositivo.
-- **Lo que un dispositivo tenga en cola al actualizarse se envía igual que
-  lo habría enviado la versión antigua.** Esa versión guardaba las ediciones
-  sin hora de edición y solo con los campos que conocía. Al cargar esa cola,
-  la versión nueva las marca `legacy`, les pone la hora de carga (ella
-  sellaba al sincronizar) y las envía solo con esos campos y sin `status`
-  (`updateBetLegacy`): no borra cuotas, cuota de cierre ni nada que esa
-  versión no conocía, y el trigger de la 003 calcula el estado como para
-  cualquier escritura suya.
-- **Mientras convivan versiones**, una versión antigua ve una apuesta
-  pendiente (creada desde la nueva) como $0. Si la edita escribiendo un
-  importe distinto de 0, queda resuelta con ese importe; si deja el $0 (por
-  ejemplo, solo cambia la nota), sigue pendiente, así que un push de una
-  pendiente solo se puede registrar desde una versión actualizada. Por eso,
-  actualizar todos los dispositivos pronto.
-- **La 007 tampoco hace falta para arrancar, y conviene aplicarla antes.**
-  Sin ella la app nueva funciona igual (Deshacer de una importación o
-  restauración ya borra solo lo que escribió, comprobando el sello en el
-  mismo `delete`), pero un reintento de un alta cuya respuesta se perdió
-  puede devolver una fila borrada en otro dispositivo. La 007 crea
-  `public.deleted_rows` (sin políticas: ningún cliente la lee ni la
-  escribe), un trigger `after delete` que guarda el último `updated_at` de
-  cada fila borrada y un trigger `before insert` que deja pasar en silencio
-  (sin fila, sin error) un alta de ese id que no sea más nueva. Un Deshacer
-  de un borrado sella su alta justo después (`readdStamp`) y entra. Las
-  versiones antiguas no envían `updated_at` en el alta: reciben `now()` y
-  entran como antes. Borrar una cuenta borra también sus registros.
-  Reversión, si hiciera falta: `drop trigger entries_skip_deleted on
-  public.entries; drop trigger bankroll_moves_skip_deleted on
-  public.bankroll_moves;` (y los dos `*_remember_deleted`); la tabla puede
-  quedarse o borrarse después, no la usa nada más.
-- **La 008 tampoco hace falta para arrancar.** Sin ella, leer gastos,
-  tarjetas o presupuestos encuentra la tabla ausente y no es un error (no sale
-  aviso; la vista Gastos muestra un aviso fijo que dice que falta la 008); lo
-  que se añada espera en su cola con «Falta actualizar · n en cola» y un solo
-  aviso para las tres tablas, y se envía en cuanto corre la 008. Los
-  presupuestos y la moneda se quedan desactivados hasta que una lectura o una
-  escritura de esas tablas funcione en esa sesión (prueba positiva: sin
-  conexión no se sabe y tampoco se activan), porque una moneda enviada a una
-  base sin la columna frenaría el resto de ajustes. Una restauración tampoco
-  toca la moneda sin esa prueba.
-- **La 009 tampoco hace falta para arrancar.** Con la 008 y sin la 009, leer
-  gastos, tarjetas y presupuestos funciona, y los presupuestos y la moneda se
-  pueden cambiar. Lo que espera son las altas y ediciones de gastos: todas
-  envían las tres columnas de la 009 (nulas si el gasto está en la moneda
-  principal), como toda apuesta envía `closing_odds`, y la base las rechaza
-  con PGRST204. Se quedan en la cola («Falta actualizar · n en cola», un
-  aviso, no uno por reintento; la vista Gastos muestra un aviso fijo con el
-  nombre del archivo) y se envían solas en cuanto corre la 009. Nunca se
-  rechazan ni se pierden. Los borrados de gastos sí pasan.
-- **La 010 tampoco hace falta para arrancar, y sin ella nada espera.** La app
-  no nombra `repeats` ni `repeat_of` hasta haberlas visto (una lectura de esas
-  dos columnas, limitada a una fila, en cuanto la tabla de gastos responde;
-  visto una vez, se recuerda en el dispositivo). Mientras tanto la casilla
-  «Se repite cada mes» no sale y la hoja de gasto dice qué archivo falta; las
-  altas y ediciones van como siempre. Una app anterior que escribe en una base
-  con la 010 no nombra las columnas: sus altas son gastos normales y sus
-  ediciones no tocan una serie.
-- Las comprobaciones de esto contra un Postgres real están en
-  `supabase/tests/` (ver "Cómo probar").
+Lo comprueba `supabase/tests/` contra un Postgres de verdad.
 
 ## Cómo probar
 
@@ -248,10 +88,10 @@ vuelven a entrar. En el móvil, por la URL `Network`, también funciona.
 
 ```bash
 npm ci
-npm test            # 1766 tests unitarios en 66 archivos (vitest)
+npm test            # 1803 tests unitarios en 69 archivos (vitest)
 npm run typecheck   # web + escritorio + e2e
 npm run build       # PWA en dist/
-npm run test:e2e    # 348 comprobaciones Playwright, sin backend (puertos 4183, 4182 y 4181)
+npm run test:e2e    # 381 comprobaciones Playwright, sin backend (puertos 4183, 4182 y 4181)
 bash supabase/tests/run.sh   # migraciones y schema.sql contra un Postgres real
 npm run check:rates # el servicio de tasas de cambio DE VERDAD (necesita internet; no está en el CI principal)
 # La Edge Function de la lectura con IA (opcional; npx descarga Deno):
@@ -262,19 +102,19 @@ El `deno check` de la función se ejecutó en la etapa 2 de los gastos y pasó
 (Deno 2.9.6, contra los tipos reales de `@anthropic-ai/sdk@1.8.0` y
 `@supabase/supabase-js@2.110.7`; una copia con campos mal escritos falló con
 10 errores, así que comprueba de verdad). Detrás de un proxy con certificado
-propio hace falta `DENO_CERT` apuntando a él. No está en CI todavía (ver
-pendientes en `docs/expenses-2026-11.md`). Ninguna prueba llama a Anthropic
+propio hace falta `DENO_CERT` apuntando a él. El CI lo repite en cada PR.
+Ninguna prueba llama a Anthropic
 ni a Supabase: la lectura con IA de la demo y de la suite e2e la contesta el
 servidor falso. Tampoco al servicio de tasas de cambio: lo contesta el
 harness (opción `fx`). Lo único que habla con él es `npm run check:rates`
 (`scripts/check-rates.mjs`), que lee sus respuestas con el mismo
 `lib/fx.ts` de la app y tiene su propio workflow
 (`.github/workflows/rates-contract.yml`, a mano y en los PR que tocan las
-tasas). En este entorno no llega al host y solo dice, sin más, que no pudo
-conectar: **está por ejecutar desde una máquina con internet**.
+tasas). Pasó en GitHub el 24 de diciembre de 2026; en este entorno no llega
+al host y solo lo dice.
 
-CI (`.github/workflows/ci.yml`) corre en cada push y PR: escaneo de secretos
-con gitleaks, tests y build, el esquema SQL contra un Postgres de usar y
+CI (`.github/workflows/ci.yml`) corre en cada PR y en cada push a `main`:
+escaneo de secretos con gitleaks, tests y build, la Edge Function con Deno, el esquema SQL contra un Postgres de usar y
 tirar, y la suite e2e.
 
 `supabase/tests/run.sh` monta la base de tres formas: (A) el esquema con el
@@ -337,884 +177,19 @@ la página). Para abrir cada cosa como lo hace el usuario: `addBet` y
 recibo» de la hoja) y `openExpenseSettings` (menú ☰ → Ajustes de gastos). En este entorno hizo falta `NO_PROXY='*'` para que
 Playwright llegara a `localhost`; en CI no.
 
-## Qué cambió, por fases
-
-### Revisión de las cinco mejoras (noviembre 2026)
-
-Una revisión independiente del código de «Cuatro mejoras pequeñas» y «Gastos
-que se repiten» encontró tres errores, corregidos con una e2e cada uno que
-falla con el código anterior:
-
-- **«Añadir tarjeta» a mitad de la hoja perdía lo que era** (medio). La hoja
-  volvía siempre como un gasto nuevo: la repetición de este mes perdía su
-  plantilla (el mes seguía pendiente y se podía añadir dos veces), la casilla
-  «Se repite cada mes» volvía sin marcar, y una edición volvía como un gasto
-  nuevo, que al guardar duplicaba el gasto (esto último ya pasaba antes de la
-  010). Ahora `App.tsx` guarda la hoja entera (`resumeRef.sheet`: alta,
-  edición o repetición), lo escrito y la casilla (`RepeatBox`), y la hoja
-  vuelve igual. Además, una repetición no ofrece escanear (la lectura añade
-  filas sueltas, sin plantilla), ni con el botón ni pegando o soltando una
-  imagen; y «Se repiten este mes» espera también a las tarjetas.
-- **Guardar una repetición sin tocar su casilla reactivaba la serie** (bajo):
-  si otro dispositivo la paraba con la hoja abierta, al guardar se volvía a
-  escribir «se repite». Ahora la casilla solo se escribe si el usuario la
-  cambió (`repeatsTouched`); en una plantilla, sin tocarla se guarda lo que
-  tiene ahora.
-- **«Poner un stake por defecto» salía donde no sirve** (bajo): con solo
-  jugadas de casino, apuestas pendientes o apuestas gratis en el rango. Ahora
-  solo sale si en el rango hay alguna apuesta deportiva resuelta sin stake
-  (`stakeMissing`, calculado en `App.tsx` sobre el rango).
-
-Pruebas: tres e2e nuevas en `expenses-repeat.spec.ts` y dos en
-`hero.spec.ts`.
-
-### Cuatro mejoras pequeñas (noviembre 2026)
-
-Cuatro de las cinco mejoras que el dueño aprobó («haz todas»); la quinta,
-los gastos que se repiten, va en su propia sección. **Sin migración**, sin
-dependencias nuevas y sin tocar la sincronización.
-
-- **Casino por saldo** (`QuickAdd.tsx`, `lib/casino.ts`,
-  `data/casinoBalance.ts`). Bajo las fichas de juego del lado Casino,
-  **Resultado | Saldo** (grupo de radio, el mismo teclado que Deportes |
-  Casino). Saldo: **Saldo al empezar** y **Saldo ahora**, una línea en vivo
-  («Resultado: -$50.00», el color solo en la cifra) y un solo **Guardar**.
-  Se guarda una jugada normal: la diferencia en céntimos como resultado, el
-  estado por el signo (0 es push), sin stake ni cuota, el sitio como casa y
-  la nota «Saldo $200.00 → $150.00» (editable). Cada dispositivo recuerda,
-  por usuario y sitio, el último «Saldo ahora» y su fecha, y la próxima vez
-  lo pone en «Saldo al empezar» diciendo «Último saldo, 28 nov»; también
-  recuerda el modo. Nada se sincroniza; cerrar sesión olvida los saldos. El
-  borrador guarda las dos casillas. Detalle en `docs/casino-2026-11.md`,
-  «Por saldo».
-- **El ROI vacío lleva a algún sitio** (`HeroStats.tsx`,
-  `SettingsDialog.tsx`). Con «—» porque ninguna apuesta resuelta tiene
-  stake: sin stake por defecto, un botón de texto **Poner un stake por
-  defecto** que abre Ajustes con el foco en esa casilla (prop `focus` de
-  `SettingsDialog`, `openSettings(focus)` en `App`); con uno, «Las apuestas
-  nuevas llevan $25.00 de stake.». Va en una línea propia bajo la de
-  siempre, que se queda (explica el «—»). Nada hasta que cargan los
-  ajustes; nada con un rango sin apuestas ni sin apuestas en la cuenta. A
-  640 px o menos el botón mide 44 px sin alargar la línea (márgenes
-  negativos).
-- **La proyección solo cuando dice algo** (`lib/spend.ts`
-  `PACE_MIN_DAYS = 4`, `SpendSummary.tsx`). Del 1 al 3 del mes en curso no
-  hay proyección: «2 días · aún es pronto para proyectar». Desde el 4, como
-  antes. La media se ve desde el día 1. Las e2e que dicen «on pace» ya no
-  dependen del día: `expenses-summary.spec.ts` fija el reloj del navegador
-  (`page.clock`) en el 17 de noviembre de 2026, y una prueba nueva fija el
-  2 y el 4.
-- **Enlaces que abren una acción** (`lib/intent.ts`, `App.tsx`,
-  `vite.config.ts`). Al arrancar se lee `?add=expense` (Gastos y la hoja de
-  gasto), `?add=scan` (la hoja en su paso de escanear; el selector de
-  archivos espera un toque, iOS no deja abrirlo solo), `?add=bet` (Apuestas
-  y el registro rápido, en el lado de siempre) y `?add=casino` (el registro
-  rápido en Casino). Se actúa cuando el panel está listo: con las apuestas y
-  los ajustes cargados (el stake por defecto, la moneda de los gastos) y,
-  para un gasto, las tarjetas (con la que empieza la hoja); sin sesión o sin
-  conexión basta lo del dispositivo. Sin sesión iniciada, la intención
-  espera en `sessionStorage` (`bettracker:intent`) hasta que se entra,
-  recarga incluida. Luego `history.replaceState` quita el parámetro (el
-  resto de la dirección y el hash se quedan) y una recarga no vuelve a
-  abrir nada. Un valor desconocido se ignora; si ya hay un diálogo abierto,
-  la acción se descarta (los diálogos no se apilan). `T` y el + no cambian.
-  El manifiesto de la PWA lleva `shortcuts` (Add expense, Scan receipt, Add
-  bet), que usan Android y el escritorio; iOS los ignora. Cambio mínimo en
-  `ExpenseSheet.tsx`: la prop opcional `startAt?: 'scan'` y su uso en el
-  estado inicial, nada más (la parte de gastos que se repiten edita ese
-  archivo en paralelo). El README explica cómo hacer un Atajo de iOS («Abrir
-  URL» con la dirección y `?add=expense`) y que iOS abre esos enlaces en
-  Safari, no en la app instalada: hay que iniciar sesión una vez también en
-  Safari.
-
-**Decisiones donde el encargo dejaba margen.** El saldo recordado lleva la
-fecha de la jugada (no la del día en que se guardó). «Más datos (nota…)» no
-sale en Saldo (pasar las dos casillas al formulario completo las perdería;
-la nota se edita después). Si se cambia el sitio y «Saldo al empezar» sigue
-con lo que trajo el anterior, trae el del nuevo. El texto del ROI con stake
-por defecto va en dólares (como la casilla de Ajustes), también con
-unidades. Con un stake por defecto de 0 se dice tal cual («$0.00»). La
-nota de la jugada va en el idioma del momento y en dólares
-(`fmtMoneyPlain`), nunca en unidades. Los atajos del manifiesto llevan el
-icono de 192 px. Un `?add=` desconocido no se toca en la dirección.
-
-**Cómo se probó.** `npm run typecheck`; 1729 unitarios en 64 archivos
-(nuevos `lib/intent.test.ts` y `data/casinoBalance.test.ts`; casos en
-`casino`, `spend` y `drafts`); `npm run build`; la suite e2e completa
-(338, con `e2e/shortcuts.spec.ts` nuevo, 7; `e2e/casino-balance.spec.ts`
-nuevo, 7; seis más en `hero.spec.ts` y una en `expenses-summary.spec.ts`).
-`demo.spec.ts` «Load sample data…» fallaba a fin de mes por la fecha (no por
-estos cambios): el mes de ejemplo se rellena hasta hoy, y desde el día 26
-más o menos el total ($1,240.28 de $1,500) y Visa ($819.22 de $1,000)
-también pasan del 80 %, así que `.budget-row.is-near` encontraba tres filas
-en vez de una. Ahora esa prueba fija el reloj en el 17 del mes en curso
-(y «Gastos que se repiten» sube además esos dos presupuestos de ejemplo).
-Capturas a 320, 393 y 1280 px, en oscuro y claro, en español e inglés.
-**Expectativas que cambian a propósito**: en `spend.test.ts`, las pruebas de
-`pace` que proyectaban el día 2 y el 3 pasan al 4, al 6 y al 7 (esos días
-ahora no proyectan; el día 3 conserva su media); en
-`e2e/expenses-summary.spec.ts`, la primera prueba corre con el reloj fijo
-en el 17 de noviembre de 2026 y calcula sus cifras de ese día (sin la rama
-para cuando hoy es el último día del mes). Ninguna otra e2e cambió. Los
-totales de «Cómo probar» (unitarios y e2e) se dejan para cuando se junte
-con la parte de gastos que se repiten, que también los cambia.
-
-**Pendiente.** Probar en un iPhone de verdad el Atajo «Abrir URL» y en un
-Android los atajos del icono (aquí solo se comprobó el manifiesto y los
-enlaces en Chromium).
-
-### Gastos que se repiten (noviembre 2026)
-
-Petición del dueño: que las suscripciones y el alquiler vuelvan cada mes sin
-escribirlos otra vez. Detalle en `docs/expenses-2026-11.md`, «Gastos que se
-repiten cada mes».
-
-- **Migración 010** (`010_recurring_expenses.sql`, aditiva, re-ejecutable,
-  después de la 008): `expenses.repeats` (`boolean not null default false`,
-  en la **plantilla**, el primer gasto de la serie) y `expenses.repeat_of`
-  (`uuid`, en cada **repetición**: el id de la plantilla; sin FK). RLS igual.
-  En `schema.sql`, `check_migrations.sql` y la sección 13 de `checks.sql`.
-- **Sin la 010 la app funciona como hoy**: nunca envía esas columnas
-  (`ExpenseInput.repeats`/`repeatOf` son opcionales y `toColumns` solo los
-  escribe si vienen), y solo los añade cuando ha visto la 010
-  (`data/migration010.ts`: una lectura de las dos columnas, `limit(1)`, en
-  cuanto la tabla de gastos responde; «sí» se recuerda por usuario en el
-  dispositivo). Sin ella la casilla no sale y la hoja lo dice en una línea
-  discreta. **Sin aviso fijo**: como nada se envía, nada espera.
-- **La regla** (`lib/repeat.ts`, pura): una plantilla toca este mes si su
-  mes es anterior, ningún gasto de su serie está fechado este mes y hoy es su
-  día o posterior (el 31 es el último día de un mes más corto). **Solo el
-  mes en curso**: no se rellenan meses pasados.
-- **Hoja de gasto**: la casilla «Se repite cada mes» antes de guardar (44 px
-  en el teléfono). En una repetición es la de su plantilla (cambiarla para o
-  reanuda la serie); sin plantilla, no sale.
-- **Vista Gastos**: «Se repiten este mes», sobre la franja, solo el mes en
-  curso y solo si algo toca: «Netflix · $15.99 · 15 nov» con **Añadir** (la
-  hoja rellena desde la plantilla en su fecha de este mes; en otra moneda,
-  con la tasa de ese día), **Ahora no** (hasta fin de mes, en el dispositivo,
-  `localStorage` con try/catch) y **Dejar de repetir** (con Deshacer).
-- **Lista**: un icono de dos flechas tras el comercio de las plantillas que
-  se repiten y de sus repeticiones, con «se repite cada mes» para el lector
-  de pantalla. Nada más cambia en las filas.
-- **Copia completa**: lleva `repeats` y `repeatOf` (una copia de antes se lee
-  sin ellos). **El CSV de gastos no cambia** (sin ids, `repeat_of` no le
-  diría nada a una hoja de cálculo).
-- **Demo**: las suscripciones del mes pasado son plantillas y las de este mes
-  sus repeticiones; Disney+ (en lugar del Tim Hortons del día 3 del mes
-  pasado) queda por añadir, así que la tarjeta sale cualquier día. De paso,
-  los presupuestos total y de la Visa suben a 1.600 y 1.100: a fin de mes
-  pasaban del 80 % y la e2e de la demo («un solo presupuesto cerca»)
-  fallaba en los últimos días de cada mes.
-
-**Cómo se probó.** `npm run typecheck`, `npx vitest run` (1744 en 64
-archivos: nuevos `repeat.test.ts` y `migration010.test.ts`; casos en
-`rowTable`, `rowStorage`, `validate`, `backup`, `fakeSupabase` y `sample`),
-`npm run build`, `bash supabase/tests/run.sh` (las tres variantes con la 010)
-y la suite e2e completa, 322 (las 317 de antes y `e2e/expenses-repeat.spec.ts`,
-5, con el reloj del navegador fijo: al mes siguiente la tarjeta, Añadir, la
-marca, desmarcar para la serie, Dejar de repetir + Deshacer, Ahora no y adónde
-va el foco, una plantilla en USD con la tasa del nuevo día, el backend
-`'behind-010'` y español a 320 px). Capturas a 393 y 1280 px, en oscuro y claro, en español. Los totales
-de pruebas de «Cómo probar» y del mapa de archivos se dejan para cuando se
-junte con «Cuatro mejoras pequeñas», que también añade pruebas.
-**Expectativas que cambian a propósito**: los gastos de prueba de
-`rowTable`, `rowStorage`, `rowOps`, `backup`, `expenseCsv`, `expenseForm`,
-`expenseReview` y `spend` (unitarios) llevan `repeats: false` y `repeatOf:
-null` (en `rowOps`, la fila «con todo lejos de su valor por defecto» es una
-repetición); `sample.test.ts` exige además que solo los presupuestos de
-suscripciones y de ocio destaquen. Ninguna e2e anterior cambió.
-
-### Revisión en el iPhone (noviembre 2026)
-
-El dueño instaló la versión 2.0 en su iPhone y pidió verificarla. Con sus
-capturas y una cuenta de prueba parecida a la suya (122 apuestas sin stake,
-44 gastos en dos tarjetas, presupuestos) a 393 y 320 px:
-
-- **Una franja vacía sobre la cabecera** en la app instalada: el alto de la
-  barra de estado (`env(safe-area-inset-top)`) se sumaba dos veces, en
-  `html` y en `body`. Ahora solo en `body` (unos 59 px menos en un iPhone
-  con Dynamic Island). Prueba en `mobile.spec.ts`: lee las reglas del CSS,
-  porque Chromium no tiene muesca (`env()` vale 0) y la medida no lo vería.
-- **Gastos en el móvil**: las líneas divisorias de la franja siguen el
-  dibujo de la de Apuestas (una a lo ancho bajo el total, una vertical entre
-  las dos mitades, una sobre Por tarjeta), en vez de dos trazos cortados.
-- **Historial en el móvil**: una apuesta sin stake ya no dice «Stake sin
-  registrar» en su tarjeta cerrada (en una cuenta que nunca lo apunta salía
-  en cada línea); abierta, la primera fila es «Stake: Sin registrar».
-
-La moneda de los gastos de esa cuenta es USD, el valor por defecto; el
-dueño dijo que su moneda principal es CAD. Se cambia en ☰ → Ajustes de
-gastos → Moneda (no convierte nada: solo cambia la etiqueta).
-
-### Pulido 2.0: Gastos (noviembre 2026)
-
-Del master prompt de BetTracker 2.0 (mejorar sin rediseñar, menos es más,
-exactitud antes que analítica) y de las dos auditorías de solo lectura. Sin
-migración ni cambios en la sincronización. Detalle en
-`docs/expenses-2026-11.md`, «Pulido 2.0».
-
-- **Media diaria y proyección** (`pace` en `lib/spend.ts`): la media es el
-  neto fechado hasta hoy entre el día de hoy (lo fechado por delante ya no la
-  infla) y la proyección, esa media por los días del mes más lo fechado
-  después de hoy. La línea de la ficha dice cómo («19 días · a este ritmo,
-  $1,685.40»; en un mes pasado, «En 31 días») y su `title`, la cifra de la
-  que sale. La proyección solo vive ahí.
-- **Nada es cero antes de cargar**: la franja, los presupuestos y las
-  categorías muestran «—»; la frase de carga o de sin conexión se dice una
-  vez bajo el total, en el gráfico y en la lista.
-- **Por categoría suma 100 %** (denominador: los netos positivos); el
-  presupuesto de una tarjeta archivada no se lista; `compact` y `axis` de
-  `lib/currency.ts` tienen tramo M («$1.5M»).
-- **Presupuestos**: dos renglones por línea (el nombre; «$338.81 de $400.00 ·
-  Quedan $61.19») y la barra; sin presupuestos, una línea y «Ponerlo».
-- **«+n más»** es un botón que enseña todas las tarjetas; **teléfono**: la
-  franja en dos columnas (Presupuesto restante y Media diaria lado a lado);
-  las cuatro cifras comparten línea base; el acumulado del gráfico con
-  segmentos rectos y margen para la última fecha; «Por categoría» vacío es
-  una línea.
-- Código: `cardInk`, `cardLines`, `cardBudget` y `levelClass` en
-  `lib/spend.ts` (se borra `components/expenses/inks.ts`), `monthOrder` en
-  `lib/dates.ts`, `monthSpend` memoizado en `App.tsx` para la vista y los
-  ajustes.
-
-**Cómo se probó.** Unitarias nuevas en `spend.test.ts` y `currency.test.ts`
-para todo lo anterior; `e2e/expenses-summary.spec.ts` (8); typecheck, build y
-la suite e2e completa en verde. **Expectativas que cambiaron**: en
-`spend.test.ts`, `pace` recibe filas en vez del total y las dos cuotas de
-`categoryShares` pasan de 55 (lo gastado) a 50 (los netos positivos) de
-denominador. Ninguna e2e anterior cambió. Capturas a 1280, 390 y 320 px, en
-oscuro y claro, en español, con y sin presupuestos, un mes pasado y cargando.
-
-### Gastos: tocar una tarjeta o una categoría (noviembre 2026)
-
-Petición del dueño: «al presionar una tarjeta que me salga los gastos que
-usé con esta tarjeta y así con lo demás». Detalle en
-`docs/expenses-2026-11.md` («Tocar una tarjeta o una categoría»).
-
-- «Por tarjeta» (con «Sin tarjeta»), cada línea de presupuesto y «Por
-  categoría» son botones sin adornos (`.drill-row` / `.drill`): filtran la
-  lista del mes a esa tarjeta o categoría (`drillFilter` en `lib/spend.ts`
-  limpia la otra y la búsqueda), la suben a la vista y llevan el foco a su
-  título. «Total del mes» muestra todo el mes.
-- Encima de la lista, `.exp-active`: «Promerica ×», número de gastos, total
-  y «Ver todo».
-- Gráfico de gastos: cursor propio (sin la línea `#ccc` de Recharts), nada
-  en los días futuros, y un toque ya no deja el anillo de foco de Recharts
-  (también en el gráfico de apuestas).
-- Pruebas: 11 unitarias en `spend.test.ts` y `e2e/expenses-drill.spec.ts`
-  (5).
-
-### Jugadas de casino en Apuestas (noviembre 2026)
-
-Petición del dueño: «no solo estoy haciendo apuestas deportivas sino también
-jugando juegos de Stake como Dice, Limbo y Mines etc., quiero también que
-agregues la opción de ganar o perder […] que se mire todo limpio y
-minimalista». Detalle en `docs/casino-2026-11.md`. **Sin migración** y sin
-tocar la sincronización.
-
-- **Una jugada es una apuesta**: deporte `Casino` (`lib/casino.ts`; una
-  etiqueta «casino» escrita a mano cuenta igual), el juego como tipo, el
-  sitio como casa, sin cuota, el resultado neto como importe y lo apostado,
-  si se escribe, como stake (si no, nulo: fuera del ROI).
-- **Registro rápido**: arriba, **Deportes | Casino** (grupo de radio con
-  flechas, Inicio y Fin). Se abre en el tipo de la última apuesta, o en el
-  lado del borrador. Deportes es la hoja de antes, con las etiquetas y el
-  stake de la última apuesta **deportiva**. Casino: fecha, juego (diez
-  fichas de Stake y «Otro juego»; viene el último), importe y **Gané** /
-  **Perdí**; debajo, sitio (el último, o Stake) y lo apostado, opcional. Una
-  pérdida no puede superar lo apostado. El borrador guarda los dos lados.
-- **Dónde se ve**: «Casino · Limbo · Stake» en el historial, la lista del
-  día y las pendientes (`betTags`); en el móvil, sin «stake sin registrar»
-  ni filas de cuota vacías. En el desglose, Casino es una fila por deporte y
-  cada juego una por tipo. El formulario completo edita una jugada sin pedir
-  cuota, con el stake opcional, y conserva el deporte.
-- **Resolver una pendiente como perdida sin stake** (puede pasar con una
-  jugada) abre su formulario para escribir lo que costó, en vez de fallar;
-  la resolución en bloque la omite y lo dice (texto del aviso ampliado).
-- **Demo**: «Cargar datos de ejemplo» añade seis jugadas en Stake que suman
-  0 (la banca de la demo no cambia).
-
-**Cómo se probó.** Unitarios: `casino.test.ts` (nuevo) y casos en `quick`,
-`drafts`, `bulk`, `stats`, `csv` y `sample` (1654 tests en 61 archivos).
-e2e: `casino.spec.ts` (12; la suite pasa a 287). Capturas a 320, 390 y 1280
-px, en oscuro y claro. **Expectativas que cambian a propósito**:
-`demo.spec.ts` cuenta 66 apuestas tras cargar el ejemplo (antes 60; 67 tras
-añadir una) y `sample.test.ts` separa las 60 deportivas de las 6 jugadas
-(el español añade «Casino» a los deportes). El texto de
-`toast.settleSkipped` cambia (ninguna prueba lo leía).
-
-### Pulido 2.0: Apuestas (noviembre 2026)
-
-La parte de Apuestas del encargo «BetTracker 2.0» (mejorar lo que hay sin
-rediseñar; la precisión de los cálculos por delante). Detalle en
-`docs/bets-polish-2026-11.md`. **Sin migración**, sin dependencias nuevas y
-sin tocar la sincronización.
-
-- **ROI al céntimo**: el porcentaje sale del beneficio y lo apostado
-  redondeados como se muestran; un P/L de $0.00 es 0.0 % en tinta neutra,
-  nunca «+0.0%» en verde por polvo de coma flotante (`roi` en
-  `lib/stats.ts`, `fmtPctSigned` pone el signo sobre la cifra redondeada).
-- **Un solo origen** para el dinero en juego (`riding`), el retorno por
-  apuesta (`returnPct`), la probabilidad implícita (`lib/odds.ts`) y la fecha
-  de la primera apuesta (`bankroll.firstBetDate`, también sin bankroll
-  conocido). Fuera `riskedOf`, `isSettled`, `hasStake`, `SettledBet`,
-  `StakedBet` y la insignia `cal-count`.
-- **La franja dice cada cosa una vez**: lo en juego solo en pendientes
-  («$40.00 en juego»), el bankroll siempre lo aportado («$1,380 aportados» /
-  «contributed»), el P/L apuestas y días; pendientes a 0 en tinta neutra; la
-  media del stake pasa de la cabecera a la línea del ROI («… · media $55.00
-  · …»); un rango sin apuestas dice «Sin apuestas en este rango» en P/L, ROI y
-  gráfico, y «Registra tu primera apuesta» solo sin apuestas; las etiquetas
-  «Todas las fechas» y la nota del rango solo con un rango distinto de Todo
-  (la nota queda oculta para el lector de pantalla); plurales con `tn()`
-  («1 pendiente», «1 día ganador»); «30 días» en vez de «Últimos 30 días».
-- **Gráfico**: líneas rectas en P/L y bankroll (lo aportado sigue en
-  escalón), punto de apertura en $0 para el P/L (una apuesta ya dibuja; el
-  texto de «al menos dos días» desaparece), eje del P/L con marcas redondas
-  (nunca `[0, 0]`), burbuja con signo, 24 px a la derecha para la última
-  fecha. La lógica pura en `lib/chartView.ts` (`xTicks`, `yAxisFor`,
-  `withOpening`), con tests. Y un *error boundary* (`ChartBoundary`): si el
-  trozo del gráfico no se puede descargar (primera ejecución sin conexión),
-  la tarjeta lo dice y el resto del panel sigue en pie; antes React
-  desmontaba toda la app (la suite lo destapó al bastar una apuesta para
-  pedir el gráfico). Sin reintento en la página: Chromium recuerda el módulo
-  que falló; llega con la siguiente carga.
-- **Calendario**: desde $1.000 miles enteros en la celda («-$1k», «+$12k»,
-  `fmtMoneyCell`), que caben a 320 px; la cifra exacta en el `title` y el
-  día. `heatOf`/`heatSizes` en `lib/stats.ts`, con tests.
-- **Teléfono**: ROI antes que el mes (CSS `order`; el DOM no cambia), para
-  que el mes quede sobre el calendario.
-
-**Cómo se probó.** `npm run typecheck`, 1695 unitarios en 62 archivos
-(nuevos `dates.test.ts` y casos en `stats`, `format`, `bankroll`,
-`chartView`, `i18n`), `npm run build` y la suite e2e completa (306, con
-`e2e/hero.spec.ts` nuevo, 15). Capturas a 320, 390 y 1280 px, en oscuro y
-claro y en español: todo, un rango sin apuestas, pendientes a 0 y un día de
-más de $1.000. **Expectativas que cambian a propósito**: `dashboard.spec`
-(sin rango no hay «All dates» ni nota visible; «1 winning day, 1 losing
-day»), `history.spec` (sin etiqueta sin rango), `pending.spec` (la línea del
-P/L ya no dice «riding»; «$70.00 at risk · 2 past their date» en
-pendientes), `bankroll.spec` («$1,000 contributed»), `stats.spec` («avg
-$55.00» en la línea del ROI; el mes dibuja con un día), `units.spec` («avg
-2.75u»), `bankroll.test` (`firstBetDate` en el bankroll no conocido),
-`stats.test` (fuera `riskedOf`).
-
-### Cabecera y barras más simples (noviembre 2026)
-
-Petición del dueño tras usar la app: «puedes quitar el botón de add bet
-arriba porque es más conveniente usar el botón que está a la derecha, lo
-mismo en expenses quitar scan receipt y expense settings y ponerlo en otro
-lado». Sin migración y sin tocar la sincronización.
-
-- **Cabecera**: el nombre, la insignia de sincronización y el menú ☰. Ya no
-  lleva «Añadir apuesta» ni «Añadir gasto».
-- **El + de abajo a la derecha es el botón de añadir en cualquier tamaño de
-  pantalla**, también en el ordenador (antes se ocultaba desde 641 px): en
-  Apuestas abre el registro rápido y en Gastos la hoja de gasto; `T` sigue
-  igual. En el DOM va justo después de la cabecera, así que con el teclado
-  llega tras el botón del menú, donde estaba «Añadir apuesta». Queda por
-  debajo del menú abierto y de los diálogos (`z-index` 40); el aviso
-  (toast) sube por encima de él también en el ordenador, y el relleno
-  inferior de la página (96 px; 88 en el móvil) deja libres el paginador del
-  historial, las últimas filas y «Mostrar más» de la lista de gastos. Solo
-  anima al aparecer.
-- **Barra de Gastos**: solo el mes, su moneda, «Hoy» y ‹ ›. «Escanear
-  recibo» queda en la hoja de gasto (ya era lo primero) y la hoja ya no se
-  abre directamente en el escaneo; **«Ajustes de gastos» pasa al menú ☰**,
-  justo después de «Ajustes», en las dos vistas (abre la misma hoja que
-  «Editar presupuestos»; flechas, Inicio/Fin y Escape la incluyen).
-- **Textos** (en y es): el historial vacío, la guía de primeros pasos, la
-  lista de gastos vacía y la pista de «sin tarjetas» hablan del botón + y
-  del menú; el README y `docs/expenses-2026-11.md` también.
-
-**Cómo se probó.** e2e: el harness tiene `addBet`, `addExpense`, `openScan`
-y `openExpenseSettings` (el +, el + y «Escanear recibo», el menú), que usan
-todas las pruebas que pulsaban los botones quitados. Expectativas que
-cambian: la cabecera tiene un botón visible (antes dos) y el menú siete
-entradas con «Ajustes de gastos» (`dashboard.spec.ts`, que además recorre
-la nueva con el teclado y comprueba que Tab desde el menú llega al +); el +
-se ve también a 1280 px y su `title` es el que tenía «Añadir apuesta»
-(`audit-nov5.spec.ts`); en Gastos el foco vuelve al + al cerrar la hoja
-(`expenses.spec.ts`); «el + deja libre el paginador» se comprueba a 390 y a
-1280 px, y a los dos tamaños el final de la lista de gastos con «Mostrar
-más» (`mobile.spec.ts`); el menú no queda tapado por el + en una ventana
-baja (`language.spec.ts`, 1024×440). Capturas a 1280 y 390 px.
-
-### Pulido de Gastos y datos de ejemplo (noviembre 2026)
-
-La parte de «mejorar la estética de la app que tú sugieras y mejoras que
-sientas que necesite» de la misma petición. Cuatro cosas, sin migración y
-sin tocar la sincronización; el detalle está en `docs/expenses-2026-11.md`,
-«Pulido de noviembre».
-
-- **Un icono por categoría** (`components/expenses/CategoryIcon.tsx`): once
-  dibujos propios de trazo, en una caja de 16 px, con la tinta del texto
-  (nunca un color: el color es dinero) y ocultos al lector de pantalla. Van
-  junto al nombre de la categoría en las fichas de la hoja, la lista (en el
-  móvil, delante de cada tarjeta), el desglose, la revisión del escaneo, los
-  presupuestos y su editor.
-- **«Frente al mes pasado»** bajo lo gastado: el mes en curso se compara día
-  por día (los dos meses hasta el número de día de hoy) y un mes pasado,
-  entero. Una flecha y palabras («29% menos que el mes pasado a estas
-  alturas»), sin color; no sale si el mes anterior no tiene gastos.
-  `vsLastMonth` y `comparisonChange` en `lib/spend.ts`.
-- **El comercio trae su última categoría y tarjeta**: al escribir en un
-  gasto nuevo un comercio ya usado, la hoja adopta las de su gasto más
-  reciente mientras el usuario no las haya elegido en esa hoja, y lo dice
-  bajo la casilla («Como la última vez: Café · Visa»). `merchantLast` en
-  `lib/spend.ts` y `followMerchant` en `lib/expenseForm.ts`. Al editar un
-  gasto no cambia nada.
-- **Datos de ejemplo en la demo**: el botón «Cargar datos de ejemplo» de la
-  barra (`demo/sample.ts`). Sesenta apuestas en dos meses, banca inicial y
-  un ingreso, dos tarjetas, los gastos del mes pasado y de este hasta hoy en
-  CAD (varios pagados en USD con su tasa, un reembolso, filas leídas por IA)
-  y cuatro presupuestos, uno cerca del límite y otro pasado sea cual sea el
-  día. Siempre los mismos, con las fechas contadas desde hoy. Solo existe en
-  la demo: una prueba e2e lee los scripts del build real y comprueba que no
-  están.
-
-**Cómo se probó.** Unitarios: `spend` (`vsLastMonth`, `comparisonChange`,
-`merchantLast`), `expenseForm` (`followMerchant`), `demo` (`demoHasData`) y
-el nuevo `sample` (cada fila pasa las mismas validaciones que la app, y 400
-días seguidos dan todos un presupuesto cerca y otro pasado). e2e: tres en
-`expenses.spec.ts` (iconos, comparación, comercios) y cuatro en
-`demo.spec.ts` (cargar en vacío y volver a la misma vista, preguntar con
-datos, español, y que el build real no lleva los datos). Capturas a 1280 y
-390 px, en oscuro y claro. **Ninguna expectativa anterior cambió.**
-
-### Gastos en otra moneda (noviembre 2026)
-
-Petición del usuario: «la moneda principal que quiero es dólar canadiense
-pero en algunas transacciones tengo usd entonces me gustaría que en la app
-registrara los gastos y los convierta a cad». Detalle completo en
-`docs/expenses-2026-11.md`, «Otras monedas y tasas de cambio». En corto:
-
-- **La moneda de los ajustes es la principal** (CAD) y todo lo que suma
-  sigue en ella. Un gasto se puede pagar en **otra moneda** (USD): la hoja
-  tiene un selector junto al importe y, debajo, la **tasa** del día y el
-  importe **en la moneda principal**, los dos editables (escribir uno
-  recalcula el otro; lo que escribe el usuario se respeta al cambiar la
-  fecha). Una línea dice de dónde sale la tasa. Sin tasa no se guarda: nunca
-  un importe en dólares como si fuera la moneda principal.
-- **Datos**: migración 009, tres columnas opcionales en `expenses`
-  (`original_amount`, `original_currency`, `fx_rate`; las tres o ninguna).
-  `amount` no cambia de significado: es el importe en la moneda principal, y
-  puede ser lo que cobró el banco en vez de original × tasa. La copia
-  completa y el CSV de gastos (tres columnas al final) los llevan.
-- **Tasas**: del Banco Central Europeo, por Frankfurter
-  (`api.frankfurter.dev`, gratis y sin clave). La petición lleva dos códigos
-  de moneda y una fecha, nada más, y no pasa por Supabase. Se guardan en el
-  dispositivo (`bettracker:fx`, una clave sin usuario, prescindible), así
-  que sin conexión se convierte con la última guardada y se dice de qué día
-  es. La CSP admite ese host. Monedas que el servicio no publica (COP, ARS,
-  CLP, PEN…): la tasa se escribe a mano.
-- **Listas**: la moneda principal se escribe con su símbolo estrecho (`$`
-  para CAD; el código va junto al título del mes) y lo pagado en otra moneda,
-  pequeño y con su código («USD 12.00»).
-- **Revisión del escaneo** (así quedó con la 009; desde noviembre cada fila
-  tiene su moneda, ver `docs/expenses-2026-11.md`, «La moneda de cada
-  gasto»): selector «Moneda de la imagen» arriba (Wallet
-  enseña `$` a secas para CAD y USD); en otra moneda cada fila se convierte
-  con la tasa de su día, una fila sin tasa no entra en «Añadir N» y un campo
-  da una tasa a todas las que no tienen. Los duplicados se reconocen por lo
-  pagado (misma moneda e importe) o por el importe en la moneda principal. El
-  aviso antiguo de «la moneda no coincide» desaparece.
-- **Antes de la 009** los gastos esperan como «Falta actualizar» (ver «Orden
-  de despliegue seguro»).
-- **`supabase/check_migrations.sql`**: consulta de solo lectura que dice qué
-  migraciones tiene ya el proyecto.
-- **Comprobación del servicio real**: `npm run check:rates`
-  (`scripts/check-rates.mjs`) y el workflow `rates-contract.yml`, aparte del
-  CI principal.
-
-**Cómo se probó.** Unitarios nuevos: `fx`, `fxRates`, `expenseFx`, y casos
-en `validate`, `rowTable`, `rowStorage`, `rowOps`, `errors`, `fakeSupabase`,
-`backup`, `expenseCsv`, `currency`, `expenseForm`, `expenseReview`,
-`expenseLast`, `useRowSync`, `store` y `demo`. SQL: sección 12 de
-`checks.sql` y `check_migrations.sql` tras cada migración. e2e:
-`expenses-fx.spec.ts` (7). **No se ha podido hablar con el servicio de tasas
-desde este entorno** (el host no es alcanzable): su contrato está escrito
-según su documentación y `npm run check:rates` aquí solo llega a decir que
-no pudo conectar. Hay que ejecutarlo (o el workflow) desde una máquina con
-internet. Tampoco se ha aplicado la 009 al proyecto real.
-
-**Expectativas de pruebas que cambian a propósito.** `currency.test.ts`: la
-moneda principal usa el símbolo estrecho (`$` en vez de `MX$`, `CA$`,
-`COP`…). `expenseCsv.test.ts`: tres columnas más. Los tests de
-`rowTable`, `rowOps`, `rowStorage`, `validate` y `expenseForm` esperan los
-tres campos nuevos (nulos). `expenseReview.test.ts`: una lectura en USD con
-otra moneda principal ya no es un importe «con decimales de más» sino una
-fila en otra moneda. e2e: en `expenses.spec.ts` la prueba del símbolo ancho
-usa soles (`PEN`) porque el peso colombiano ahora es `$`, y las dos pruebas
-que «ejecutan» la 008 a mano ejecutan también la 009.
-
-### Gastos (noviembre 2026)
-
-Petición del usuario: una pestaña para los gastos del día a día (un café,
-cosas), con presupuesto, sus dos tarjetas por separado y un gráfico que las
-una, y el registro a mano o con IA a partir de la foto de una factura o de
-una captura de Apple Wallet. Detalle completo en `docs/expenses-2026-11.md`.
-En corto:
-
-- **Vista Gastos** junto a Apuestas (pestañas bajo la cabecera, recordadas
-  por dispositivo; solo se monta la activa). En ella el **+** de abajo a la
-  derecha y `T` abren la hoja de gasto (antes había además «Añadir gasto»
-  en la cabecera: ver «Cabecera y barras más simples»). Mes
-  con flechas (compartido con el calendario de apuestas), resumen (gastado,
-  presupuesto restante, por tarjeta, media diaria y proyección), un gráfico
-  que apila el gasto de cada tarjeta (acumulado contra la línea del
-  presupuesto, o por día), barras de presupuestos, desglose por categoría y
-  la lista (tabla en escritorio, tarjetas en el móvil; búsqueda y filtros).
-- **Gasto**: fecha, importe (negativo = reembolso, en verde), tarjeta
-  opcional, comercio, una de 11 categorías fijas, nota y origen (a mano o
-  IA). Se escribe como se teclea («4,50», «1.234,50», «12.500» en COP).
-  Deshacer en cada alta, edición y borrado; todo funciona sin conexión.
-- **Tarjetas** (las que se quieran; nombre, últimos 4, crédito o débito);
-  borrar una con gastos la archiva. **Presupuestos** mensuales: total, por
-  tarjeta y por categoría, ámbar desde el 80 % y rojo al pasarse, nunca
-  bloquean. **Moneda** de los gastos a elegir (USD por defecto); cambiarla
-  no convierte nada y las apuestas siguen en dólares.
-- **Lectura con IA**: «Escanear recibo» envía la imagen (reducida a 1600 px,
-  JPEG) a la Edge Function `extract-expenses`, que la lee con Claude Opus 5.5
-  con la clave de Anthropic del proyecto (solo en sus secretos) y devuelve los
-  gastos para **revisarlos** antes de guardar nada: tarjeta reconocida por
-  sus 4 últimos dígitos, posibles duplicados desmarcados, filas dudosas
-  abiertas. La imagen no se guarda en ningún sitio. Unos 3 a 10 céntimos de
-  dólar por escaneo.
-- **Copia completa**: el archivo incluye ahora `expenses`, `expenseCards`,
-  `expenseBudgets` y `settings.expenseCurrency` (sigue siendo la versión 1;
-  una copia anterior sigue valiendo y una app anterior los ignora). Esta
-  versión los lee y los cuenta pero **aún no los restaura**: la revisión lo
-  dice. «Descargar copia» espera a que carguen gastos, tarjetas y
-  presupuestos; «Restaurar» solo a apuestas, movimientos y ajustes. **CSV de
-  gastos** aparte, desde la lista; el CSV de apuestas no cambia.
-- **Datos**: migración 008 (tres tablas con RLS, realtime y los triggers de
-  la 007; `card_id` sin clave foránea; ids de presupuesto deterministas) y
-  una capa de sincronización genérica para las tres (`data/useRowSync.ts`),
-  con las mismas reglas que apuestas y movimientos.
-
-**Cómo se probó.** Unitarios de toda la lógica nueva (sincronización por
-tabla con `describe.each`, gasto del mes y proyección, presupuestos, moneda,
-lectura de importes, tarjeta por últimos dígitos, duplicados, CSV, imagen,
-el módulo compartido de la IA con su prompt, esquema y validación, el
-cliente de la función, la copia); `checks.sql` sección 11 contra Postgres;
-e2e: `expenses.spec.ts` (12: pestañas, alta/edición/borrado sin conexión,
-sincronización y cierre de sesión con una escritura en vuelo, tarjetas,
-presupuestos, moneda, gráfico, escaneo con duplicado y Deshacer sin guardar
-la imagen, fallos de la IA, cancelar a media lectura, antes de la 008, la
-revisión a 320 px en es y en), `expenses-sync.spec.ts` (3), y añadidos en
-`mobile.spec.ts` (la vista y sus diálogos a 320 y 390 px, campos de 16 px),
-`demo.spec.ts` (escaneo de ejemplo; «Empezar de cero» vacía los gastos) y
-`backup.spec.ts` (la copia lleva los gastos; la moneda solo se ofrece con la
-008 probada). La lectura con IA nunca se ha probado contra Anthropic de
-verdad, ni la 008 ni la función contra el proyecto real: no hay acceso desde
-aquí.
-
-**De paso**, en las apuestas: al pulsar el lápiz de una apuesta en el
-diálogo del día, el foco saltaba a la casilla del stake un instante después
-aunque ya se hubiera pasado a otra casilla, y lo que se escribía acababa en el
-stake (por eso `e2e/clv.spec.ts` fallaba de vez en cuando, más con la app más
-cargada). Ahora `DayModal.startEdit` solo mueve el foco si sigue donde estaba
-al pulsar; `forms.spec.ts` lo comprueba de forma determinista. Y un aviso de
-conexión, una vuelta a la app o un cambio nuevo que llegaban mientras la cola
-se estaba enviando se perdían (`syncNow` volvía sin hacer nada) y lo pendiente
-esperaba al reintento de 20 s (por eso `migration.spec.ts` «says so once…»
-fallaba a veces). Ahora una llamada durante un envío pide otro justo después
-(`drainTurns` en `data/oneAtATime.ts`, con su test), en apuestas, movimientos
-y las tres tablas de gastos; tras un fallo pasajero sigue mandando la espera.
-
-**Dudas abiertas.** Restaurar gastos, tarjetas y presupuestos desde una
-copia (el formato ya los guarda); un `deno check` de la función en CI; una
-cuota diaria duradera por usuario para la IA (hoy el límite de verdad es el
-del workspace de Anthropic); si conviene versionar un `deno.lock` (hoy
-`"lock": false`, ver «Decisiones»). Lista completa en
-`docs/expenses-2026-11.md`.
-
-### Rediseño visual «Graphite Ledger» (noviembre 2026)
-
-Detalle en `docs/design-2026-11.md`. En corto:
-
-- **El color es dinero:** verde ganado, rojo perdido, ámbar en juego. El botón
-  principal es tinta invertida (blanco en oscuro, negro en claro), no verde;
-  el foco, la selección y los segmentos son neutros.
-- **Paleta grafito** (`#0e0f11` / `#f7f7f8`), tarjetas planas con borde fino,
-  KPI en dos franjas con divisores, estados como punto + palabra, etiquetas
-  como texto con «·», controles segmentados con «pulgar».
-- **Inter Variable** incluida (`assets/fonts`, OFL), pesos 400/500/600, sin
-  versalitas espaciadas, cifras tabulares.
-- **Movimiento:** solo entradas cortas con `ease-out` (diálogos, hoja en
-  móvil, menú, avisos, cifras nuevas, acordeón); nada se mueve en reposo; con
-  «reducir movimiento» solo quedan fundidos.
-- **JSX tocado:** `HeroStats` (`key` por cifra), `BalanceChartInner` (eje de
-  P/L con marcas redondas), `CalendarView` (`data-heat` por tercios),
-  `App`/`Toast` (región `role="status"` siempre montada).
-- Mismas clases, textos y orden en el DOM: las 232 e2e pasan sin cambios.
-
-### Auditoría del 5 de noviembre (base 2bc6310)
-
-Informe en `docs/audit-2026-11-06.md`. En corto:
-
-- Importar, restaurar y Deshacer son **operaciones durables**
-  (`data/operations.ts`): cada parte se escribe en el historial con lo que va
-  a encolar (`prepared`), se encola y se marca (`queued`). Cualquier ventana
-  reanuda lo que quedó preparado (al arrancar y cada 20 s), una sola vez, bajo
-  el candado de la operación; no encola si la cola ya tiene esa generación
-  (por sello e ids) o si el servidor ya respondió por ella.
-- El historial guarda **qué dijo el servidor de cada fila** (`made`,
-  `present`, `absent`, `rejected`, `missing`) y de cada ajuste (`confirmed`,
-  `kept`, `rejected`, `missing`); `lib/batchStatus.ts` no deduce nada de una
-  cola vacía.
-- Cada respuesta lleva su **generación**: el sello de las filas
-  (`BatchEvent.stamp`) o el `editedAt` de la escritura de ajustes
-  (`settingsAnswer`). Tras un Deshacer del Deshacer (`redoBatch`), una
-  respuesta tardía del envío anterior no completa el nuevo (`ofThisGeneration`),
-  y el borrado de un Deshacer solo mira su generación (`generationStart`).
-- Los ajustes pendientes llevan su **origen** (`PendingSettings.fieldOrigin`):
-  solo la respuesta a esa escritura cuenta para esa restauración o su Deshacer.
-  Qué hace un Deshacer con cada ajuste lo decide `undoSettingsPlan` (y lo anota
-  `undoSettingsLog`): el valor de la copia se devuelve; el de antes, si nunca
-  se confirmó el reemplazo, no se toca ni se llama «tu cambio posterior».
-- **«Comprobar de nuevo»** solo dice lo que el servidor tiene; si falta algo,
-  ofrece reintentar, nunca lo hace solo.
-- El **registro de confirmaciones entre pestañas** (`data/confirmed.ts`) va
-  numerado con suelo y época; una lectura que no puede verificarse se descarta
-  y se repite, y un fallo al escribirlo se avisa a las demás ventanas. Lo
-  validado se aplica en el orden del servidor (también lo propio), y tras
-  cerrar sesión no se escribe en él.
-- Los **ajustes pendientes se envían por sentencias** (`settingsGroups` en
-  `data/useSettings.ts`): cada escritura de una operación a su hora, y los
-  campos del usuario a la última. Si una escritura pierde por la hora de la
-  fila, App la reclasifica con la fila (`checkSettings`): «conservado» solo si
-  el campo cambió de verdad.
-- **Deshacer** se planifica bajo el candado de su operación (un segundo clic u
-  otra ventana no lo repiten), espera a que los datos estén cargados y descarta
-  las altas rechazadas del lote. «Retenido» (solo en esta ventana) sale del
-  estado en vivo del almacenamiento, no de la fase guardada.
-- Un primer trabajo de esta auditoría se perdió con un reinicio del contenedor
-  (commits locales sin subir); se rehízo y desde entonces se sube a la rama.
-
-### Auditoría del 2 de noviembre (base df13583)
-
-Los informes de auditoría no estaban en este contenedor (están en el Mac del
-usuario); se trabajó con la lista de hallazgos del encargo. El informe
-actualizado está en `docs/audit-2026-11-03.md`.
-
-- **Restaurar y Deshacer seguros**: cada importación o restauración escribe
-  todas sus filas con el mismo `updated_at` (su *sello*, `ImportBatch.stamp`),
-  que en el servidor es su recibo. El servidor dice qué filas hizo el lote
-  (`addBets` devuelve las insertadas y relee el sello de las demás: una
-  respuesta perdida cuenta), y Deshacer borra solo con
-  `delete … where id = … and updated_at = sello` (`deleteBet`/`deleteMove`
-  con `ifStamp`): nunca una fila que ya estaba, la de otro dispositivo con el
-  mismo id ni una editada después, sepa lo que sepa este dispositivo. El plan
-  se rehace antes de aplicar (`RestorePlan.signature`) y la revisión se
-  actualiza sola si los datos cambian. Los ajustes reemplazados se guardan
-  (antes/después) y su Deshacer los devuelve campo a campo, con guarda en el
-  servidor (`PendingSettings.guard`, `saveGuarded`): un cambio posterior se
-  queda. El historial (`data/imports.ts`) es ahora un almacén con candado que
-  registra lo que hizo el servidor (`BatchEvent`) y qué no se pudo encolar.
-- **Resultado de la restauración** (`RestoreResult` en `DataDialog`,
-  `lib/batchStatus.ts`): añadidos (confirmados por el servidor), ya
-  presentes, duplicados omitidos, ajustes, pendientes de sincronizar (nunca
-  «añadidos»), fallos y qué hacer (Guardar de nuevo, Volver a enviar, Elegir
-  la copia otra vez), y luego qué hizo Deshacer.
-- **Rechazadas**: una operación rechazada no sale de la cola hasta que su
-  registro está guardado (`queueStore.update(…, { hold: false })`,
-  `drainOutbox` → `stop: 'storage'`); el aviso `refusal-blocked-notice` lo
-  dice.
-- **Reintentos de importación**: migración 007 (lápidas, ver "Orden de
-  despliegue seguro").
-- **Lecturas de ajustes tardías**: solo hacia delante en `updated_at`
-  (`newerSettings`); "sin fila" nunca sustituye a una fila.
-- **Lecturas entre pestañas**: las confirmaciones se publican en
-  `localStorage` (`data/confirmed.ts`) y cada lectura les superpone las de
-  otras ventanas confirmadas mientras estaba fuera (apuestas y movimientos).
-- **Ajustes guardándose / guardados aquí**: cada edición va primero a un
-  diario de la ventana (`data/settingsJournal.ts`), sin candado; al arrancar
-  se encolan los diarios de ventanas cerradas. El diálogo distingue
-  «Guardando en este dispositivo…», «Guardado en este dispositivo:
-  sincronizando…» y «…se sincronizará al volver la conexión».
-- **Duplicados por fila** en la revisión de importación (y de restauración
-  de otra cuenta): cada uno junto a la apuesta a la que se parece (fecha,
-  resultado, stake, beneficio, cuota, cierre, etiquetas, nota), omitido por
-  defecto, con «Importar las N» / «Omitir todas», totales exactos y listas
-  largas paginadas.
-- **Alta rápida con fecha**: hoy por defecto, Hoy/Ayer y un selector; el
-  borrador guarda la fecha; una hoja abierta al pasar la medianoche registra
-  el día que mostraba.
-- **Acciones en móvil**: «Editar» / «Ver día» / «Eliminar» en una línea,
-  con nombres accesibles completos.
-
-### Revisión de funciones y auditoría (octubre 2026)
-
-Hecho a partir de la revisión práctica y de la auditoría (los informes no
-estaban en este contenedor; se trabajó con la lista de hallazgos):
-
-- **Fiabilidad**: los seis defectos de la auditoría ya estaban resueltos;
-  se volvieron a comprobar (`e2e/resilience.spec.ts`, 38 casos).
-- **Alta rápida**: stake 0 + cuota 2.0 + GANADA ya no se cierra en
-  silencio: pide el beneficio de la promoción (`QuickAdd`, `lib/betForm.ts`).
-  Una gratis perdida queda perdida a 0 (`normalizeInput`, migración 006).
-  Un beneficio que se redondea a 0,00 se pide con su motivo. Los errores
-  van junto a su casilla (`aria-describedby`, foco al primero); un rechazo
-  deja el formulario abierto con lo escrito (`refusalText`) y solo se
-  cierra cuando se acepta. Los manejadores de `App` lanzan el error al
-  formulario en vez de solo mostrar un aviso.
-- **Importación CSV**: paso de revisión (`DataDialog`, `lib/importPlan.ts`):
-  listas, rechazadas con su motivo (traducido) y posibles duplicados
-  (omitidos salvo que se conserven; dos filas iguales del archivo se
-  importan las dos). Cada importación es un lote (`data/imports.ts`) que se
-  puede deshacer entero; el mismo archivo se reconoce (en curso o ya
-  importado).
-- **Edición directa y borradores**: el lápiz del historial abre esa
-  apuesta en edición; la fecha abre el día. Los formularios guardan
-  borrador al cerrarse sin querer (`data/drafts.ts`), con **Descartar**.
-- **Historial en móvil**: tarjetas compactas que se despliegan
-  (`HistoryTable`, ≤640 px); la tabla sigue en escritorio.
-- **Alcance**: cada cifra dice qué fechas cubre; el historial puede
-  limitarse al rango; la barra masiva dice cuántas hay seleccionadas y
-  cuántas ocultan los filtros; días ganadores y apuestas ganadas separados;
-  la tasa de equilibrio con su propio recuento.
-- **Copia completa** (`lib/backup.ts`): JSON versionado con apuestas,
-  movimientos y ajustes; se valida antes de aplicar y restaurar solo añade.
-  **¿Olvidaste la contraseña?** y pantalla de contraseña nueva
-  (`auth/NewPassword.tsx`).
-- **Panel**: P/L, bankroll y pendientes primero; analítica avanzada
-  plegable; guía de primeros pasos para cuentas nuevas; el **+** abre el
-  registro rápido (entonces también **Añadir apuesta** en la cabecera, hoy
-  quitado: ver «Cabecera y barras más simples»).
-- **Cabecera**: el nombre y la insignia de sincronización; lo demás (cuenta,
-  Importar y exportar, Pendientes, Ajustes, Ajustes de gastos, tema, idioma
-  y Salir) está en el menú ☰ (`Header.tsx`), que cuenta las pendientes y se
-  maneja con el teclado.
-
-### Fase 1 · red de seguridad
-- Workflow de CI con jobs `calidad` (ci/test/build) y `e2e`; hoy es
-  `.github/workflows/ci.yml` y añade el escaneo de secretos.
-- Suite Playwright en `e2e/` con harness (`e2e/harness.ts`): usuario falso,
-  semilla de tres apuestas, mock de Supabase, opción `settings` para sembrar
-  ajustes.
-
-### Fase 2 · modelo de datos
-- **Una fila = una apuesta.** `Bet` en `src/shared/types.ts`; la tabla sigue
-  llamándose `entries` (renombrarla no sería aditivo).
-- Migración 003: `odds` (decimal, > 1), `status`
-  (`pending|won|lost|push|void`) con backfill desde el signo de `amount`,
-  `amount` nullable (solo `null` mientras está pendiente), constraints que
-  atan importe y estado, índice de pendientes, y un trigger que da a las
-  escrituras de versiones antiguas (sin `status`) el que implica su importe.
-- `amount` sigue siendo el **resultado neto**, nunca el pago; `stake`
-  `null` sigue siendo "sin registrar" (fuera del ROI), `0` es apuesta gratis
-  (ganancia reportada aparte como *bonus*).
-- ROI: solo ganadas/perdidas con stake real; push y void fuera del
-  denominador; muestra tamaño de muestra y aviso *small sample* por debajo
-  de 50. Probabilidad implícita media junto al strike rate.
-- **Conflictos entre dispositivos:** gana la última edición por hora de
-  edición (`updated_at = editedAt`, `update … where updated_at <= editedAt`);
-  una edición rechazada se descarta con aviso y se refresca. La regla no
-  necesita columna extra ni triggers (el único trigger, el de la 003, es de
-  compatibilidad de `status`); se confían los relojes de los dispositivos.
-- CSV: columnas `date,status,stake,odds,closing_odds,amount,sport,book,bet_type,note`,
-  alias de otros trackers, columna `result` numérica detectada como importe.
-  Exportaciones antiguas (sin estas columnas) importan sin cambios. Las
-  cuotas se leen en decimal, americano o fraccionario (ver "Decisiones").
-- `hydrateBet` rellena cachés antiguas (sin stake/odds/status/closingOdds).
-
-### Fase 3 · seguridad
-- Celdas de texto del CSV que empiezan por `= + - @ \t \r '` se exportan con
-  apóstrofo delante; el import quita exactamente uno (ida y vuelta exacta).
-- Electron: `contextIsolation`, `sandbox`, bloqueo de navegación y de
-  ventanas nuevas a orígenes ajenos, permisos denegados, CSP con
-  `object-src 'none'`, `base-uri`, `form-action`, `frame-src 'none'`.
-
-### Fase 4 · interfaz
-- Contraste AA en ambos temas (tokens `--text-3`, `--green`, `--amber`,
-  `--red`, `--push` ajustados), token de foco, un solo `.field`, escalas de
-  tipografía y espaciado, breakpoints 1120/640, Recharts cargado en diferido.
-- Toda la interfaz en `lib/strings.ts` (en/es) con `t()`/`tn()` y botón de
-  idioma; el idioma sigue al navegador y se recuerda. Mensajes de validación
-  y de red quedan en inglés (decisión acordada; los de inicio de sesión y los
-  del `.env` sí se traducen, ver "Decisiones"); el dinero se formatea en USD.
-
-### Fase 5 · features (orden del plan)
-1. **Registro rápido** (`QuickAdd.tsx`): botón flotante y tecla `T`; stake,
-   cuota y un toque en WON/LOST/PUSH/PENDING; stake por defecto de ajustes o
-   el último; etiquetas del último registro; ganada sin cuota pide la
-   ganancia. La tecla `T` cancela su propia pulsación para no caer en el
-   campo recién enfocado.
-2. **Formatos de cuota** (`SettingsDialog.tsx`, `lib/odds.ts`): americana
-   (por defecto), decimal o fraccionaria; se guarda siempre decimal; la caja
-   de cuota entiende `+150`, `1.91` y `3/2` siempre; al editar sin tocar la
-   caja se conserva el valor exacto.
-3. **Panel de pendientes** (`PendingPanel.tsx`): contador en el botón del
-   menú (☰) y en la tarjeta del panel,
-   lista de más antigua a más reciente, un toque resuelve, fecha pasada en
-   ámbar.
-4. **Unidades y bankroll** (`lib/bankroll.ts`, `BankrollDialog.tsx`,
-   `StakeNote.tsx`, `data/moves.ts`, `data/useMoves.ts`, migración 005):
-   bankroll inicial + ingresos − retiradas + P/L resuelto = bankroll actual,
-   en un diálogo que lo desglosa y donde se añaden, editan y borran (con
-   Deshacer) ingresos y retiradas, offline vía su propia cola; mini-tarjeta
-   Bankroll en el panel; gráfico P/L o Bankroll (un solo eje, con lo
-   aportado en línea discontinua); nota bajo el stake con su porcentaje del
-   bankroll, ámbar por encima del 5 %, sin bloquear nunca; tamaño de unidad
-   e interruptor dólares/unidades en ajustes, con todo importe del panel,
-   el gráfico, el calendario, el historial, el desglose, los pendientes y
-   el aviso de pérdidas mostrado en unidades. Siguen en dólares las
-   casillas, el diálogo de bankroll y la fila Bankroll de ajustes (donde el
-   dinero se escribe; la cifra actual lleva al lado sus unidades), la base
-   y el CSV.
-5. **CLV** (`closing_odds`, `lib/stats.ts`): cuota de cierre por apuesta en
-   el modal del día; CLV = cuota / cierre − 1 por apuesta (historial, modal),
-   media en una tarjeta ("batió el cierre n de m") y por fila del desglose;
-   columna `closing_odds` en el CSV.
-6. **Rangos de fecha** (`RangeBar.tsx`, `lib/range.ts`): todo / esta semana
-   (domingo a sábado) / este mes / últimos 30 días / este año / personalizado;
-   aplica a tarjetas, gráfico y desglose; calendario, tarjeta del mes,
-   historial y contador de pendientes ven todo; se recuerda en
-   `bettracker:range`.
-7. **Desgloses** (`lib/bands.ts`): por banda de cuota (favorito claro ≤ 1.50,
-   favorito ≤ 1.90, parejo ≤ 2.10, underdog ≤ 3.50, sorpresa), día de la
-   semana y mes, con tamaños de muestra; sin etiqueta o sin cuota queda
-   fuera.
-8. **Edición masiva + Deshacer** (`lib/bulk.ts`): selección de filas,
-   reetiquetar, resolver pendientes, eliminar (doble clic); Deshacer en el
-   toast de cualquier eliminación y de cada edición masiva, vía outbox
-   (funciona offline). Una apuesta restaurada conserva su id pero recibe
-   una hora de registro nueva.
-9. **Límite mensual de pérdidas** (`lib/lossLimit.ts`, `LossBanner.tsx`):
-   aviso ámbar al 80 % y rojo al alcanzarlo; nunca bloquea; se puede cerrar
-   por mes y nivel.
-
-**Ajustes** viven en `user_settings` (migración 004): `odds_format`,
-`unit_size`, `show_units`, `starting_bankroll`, `default_stake`,
-`loss_limit`. Capa `data/settings.ts` + `data/useSettings.ts`: misma regla de
-conflicto que las apuestas, caché offline y outbox de un solo parche
-fusionado. `unit_size`, `show_units` y `starting_bankroll` los usa la
-feature 4; el bankroll inicial se edita en el diálogo de bankroll.
-
-## Feature 4 · preguntas abiertas
-
-Hecha según la propuesta que había aquí (tabla `bankroll_moves`, migración
-005). Quedan decisiones de producto que tomé por defecto y puedes cambiar:
-
-- **Dólares/unidades sincronizado** entre dispositivos (`show_units` en
-  `user_settings`, para lo que lo creó la 004), solo en Ajustes. Un
-  interruptor de un toque en el panel sería cómodo, pero entonces convendría
-  guardarlo por dispositivo: los ajustes comparten una sola clave de
-  conflicto, y un cambio frecuente ahí puede pisar una edición offline del
-  bankroll inicial hecha en otro dispositivo.
-- **Ingresos y retiradas no van en el CSV**, que sigue siendo solo de
-  apuestas e idéntico byte a byte. Un export de movimientos sería aparte.
-- **Los importes se escriben en dólares** aunque se muestren en unidades
-  (la nota bajo el stake da la cifra en unidades).
-- **Sin "pon tu saldo de hoy"**: el bankroll inicial es lo que había antes
-  de la primera apuesta (el diálogo dice su fecha).
-- **Conflicto de ajustes**: un cambio del bankroll inicial hecho offline en
-  un dispositivo se descarta (con el aviso de siempre) si entretanto otro
-  dispositivo cambió cualquier otro ajuste. Es la regla de toda la fila de
-  ajustes desde la 004; arreglarlo por campo pediría guardar la base de cada
-  parche y reintentar solo lo no tocado.
+## Historia
+
+El detalle está en cada PR y en sus commits.
+
+| PR | Fecha | Qué trajo |
+| --- | --- | --- |
+| — | oct 2026 | Estados y cuotas, sincronización sin conexión, bankroll, importación y copia de seguridad, dos auditorías de sincronización. |
+| 6 | 18 nov | Rediseño «Graphite Ledger» y la vista Gastos, con lectura de recibos. |
+| 7 | 18 nov | Gastos pagados en otra moneda. |
+| 8 | 19 nov | Pulido 2.0: moneda por gasto al escanear, casino, cabecera más simple. |
+| 9 | 19 nov | Ajustes en el iPhone. |
+| 10, 11 | 30 nov, 1 dic | Casino por balance, gastos que se repiten, enlaces `?add=`, y su revisión. |
+| 12 | 24 dic | Revisión a fondo: actualización sin página en blanco, restaurar gastos, cambio de día con la app abierta, y este orden de documentos. |
 
 ## Decisiones tomadas y por qué
 
@@ -1379,9 +354,11 @@ Hecha según la propuesta que había aquí (tabla `bankroll_moves`, migración
   - en el calendario, los días con solo apuestas abiertas llevan un punto
     ámbar en vez de la palabra;
   - los campos van a 16 px para que iOS no haga zoom;
-  - los botones táctiles miden al menos 32–36 px;
+  - los botones táctiles miden al menos 32–36 px, y las casillas del
+    historial tienen 44 px alrededor;
   - el + deja libre el final de la página;
-  - se respetan las zonas seguras (notch, barra de inicio);
+  - se respetan las zonas seguras (notch, barra de inicio), con una franja
+    tras el reloj para que el texto no pase por debajo;
   - el historial deja fijas a la derecha las acciones de cada fila, y la barra
     de selección flota abajo en vez de empujar las filas;
   - las cuotas americanas y fraccionarias abren el teclado completo (el
@@ -1389,8 +366,6 @@ Hecha según la propuesta que había aquí (tabla `bankroll_moves`, migración
   - en pantallas táctiles, el diálogo del día no pone el cursor en el stake al
     abrirse;
   - `e2e/mobile.spec.ts` vigila todo esto.
-
-
 - Tabla `entries` conservada; "bet" en código e interfaz.
 - Push y void fuera del denominador del ROI (devuelven el stake).
 - `result` en un CSV ajeno significa estado si tiene palabras, importe si
@@ -1525,7 +500,11 @@ Hecha según la propuesta que había aquí (tabla `bankroll_moves`, migración
   algoritmo está congelado por un test con valores fijos.
 - **Moneda solo de los gastos, sin conversión.** `user_settings.expense_currency`;
   las apuestas siguen en dólares y las unidades nunca se aplican a gastos.
-  Cambiarla solo cambia cómo se escriben los mismos números (la app lo dice).
+  Cambiarla solo cambia cómo se escriben los mismos números (la app lo dice),
+  con una excepción: un gasto pagado en la moneda que ahora es la principal
+  cuenta por lo que se pagó en ella (`inMain`). No se guarda en qué moneda
+  estaba la app cuando se anotó cada gasto: uno sin original es un número de
+  «la principal», la que sea hoy.
   Se activa solo con prueba de que existe la 008 en esa sesión (una lectura
   o escritura de las tablas que funcionó): un parche con la columna contra
   una base sin ella frenaría todos los ajustes.
@@ -1543,15 +522,86 @@ Hecha según la propuesta que había aquí (tabla `bankroll_moves`, migración
   `deno.lock` en el repositorio. Las dependencias directas ya van fijadas en
   el import (`npm:@anthropic-ai/sdk@1.8.0`, `npm:@supabase/supabase-js@2.110.7`);
   versionar un lock fijaría también las transitivas con su hash, y es una
-  decisión para cuando haya un `deno check` en CI que lo mantenga al día.
-- **La copia guarda los gastos pero aún no los restaura** (versión 1 del
-  formato, claves opcionales). Restaurarlos pide decidir cómo se mezclan
-  con lo que hay (ids de tarjeta de otra cuenta, presupuestos con id
-  determinista por usuario); mientras, no se pierde nada: están en el
-  archivo y la revisión dice cuántos hay. Una lista de gastos mal formada
-  cuenta como ausente: nunca impide restaurar las apuestas.
+  decisión aparte, ahora que el CI ya pasa `deno check`.
+- **Restaurar gastos** (`lib/restoreExpenses.ts`) sigue las reglas de las
+  apuestas: solo añade. De la misma cuenta, con sus ids (dos veces el mismo
+  archivo no añade nada); de otra, ids nuevos, con tarjetas, series y
+  presupuestos apuntando a los nuevos. Un alta de una copia lleva `keep`: si el
+  servidor ya tiene esa fila, se queda como está allí. Van por sus propias
+  colas, así que el historial solo guarda sus ids y su sello, y lo que se ve de
+  ellos se lee de las filas, no de un estado aparte. Los importes no se
+  convierten nunca; si la moneda de la copia es otra, la revisión lo dice.
+- **Un gasto mensual tiene un id por serie y mes** (`occurrenceId`): dos
+  dispositivos que apuntan el mismo escriben una sola fila. Si ya está cuando
+  se guarda, se avisa en vez de añadir otro.
+- **«Hoy» sale de `useToday`** (`lib/today.ts`): la app instalada queda abierta
+  días, y los periodos, el mes en pantalla y lo que se repite tienen que
+  cambiar a medianoche y al volver a ella.
+- **Las partes que se cargan aparte** (Gastos, sus hojas y los gráficos) van en
+  `LoadBoundary`: si un archivo ya no está porque se publicó otra versión, la
+  página se recarga una vez o falla solo esa parte. Las de Gastos se piden un
+  momento después de abrir (`lib/lazyPart.ts`), para que el primer toque en +
+  no caiga en la fila de detrás.
+- **Un aviso que nadie pidió no quita un «Deshacer» a la vista**: espera su
+  turno (`sayAfter` en `App.tsx`).
+- **El precio exacto de una cuota** (`exactOdds`): la base guarda 3 decimales,
+  y −110 (1,90909…) quedaba en 1,909, así que $110 ganaban $99.99. Al resolver
+  se usa el precio que esa cuota representa en el formato del usuario. De −320
+  en adelante aún puede faltar un centavo; arreglarlo del todo pide más
+  decimales en la base.
 
-## Mapa de archivos nuevos o muy cambiados
+### Importar, restaurar y Deshacer
+
+- Son **operaciones durables** (`data/operations.ts`): cada parte se escribe en
+  el historial con lo que va a encolar (`prepared`), se encola y se marca
+  (`queued`). Cualquier ventana reanuda lo que quedó a medias, una sola vez,
+  bajo el candado de la operación.
+- Todas las filas de un lote llevan el mismo `updated_at`, su **sello**, que en
+  el servidor es su recibo: Deshacer borra solo las que aún lo tienen, en la
+  misma sentencia. El historial guarda qué dijo el servidor de cada fila y de
+  cada ajuste; `lib/batchStatus.ts` no deduce nada de una cola vacía.
+- Cada respuesta lleva su **generación** (el sello, o la hora de la escritura
+  de ajustes): una respuesta tardía de un envío anterior no completa el nuevo.
+- Entre pestañas, las confirmaciones van en un registro numerado
+  (`data/confirmed.ts`); una lectura que no puede verificarse se repite.
+- Límites conocidos: el historial es de cada dispositivo; una importación de
+  otra cuenta que se queda a medias muestra lo ya añadido como posible
+  duplicado; y una parte que el almacenamiento no dejó guardar se pierde si se
+  cierra esa ventana (el lote lo dice y ofrece elegir el archivo otra vez).
+
+### Bankroll y ajustes
+
+- «Mostrar en unidades» se sincroniza entre dispositivos y vive en Ajustes;
+  los importes se escriben siempre en dólares.
+- El bankroll inicial es lo que había antes de la primera apuesta. Ingresos y
+  retiradas no van en el CSV, que es solo de apuestas.
+- Los ajustes comparten una sola hora por fila: un cambio hecho sin conexión
+  puede perder contra otro ajuste cambiado después en otro dispositivo (se
+  avisa). Solo ellos tienen un diario mientras esperan el candado.
+
+### Relojes y lápidas
+
+- Gana la última edición por la hora del dispositivo: uno con el reloj
+  adelantado gana conflictos hasta que lo corrige, y a uno con la hora bien se
+  le puede rechazar una edición de esa fila, con aviso.
+- La 007 guarda una fila pequeña por cada registro borrado. Limpieza opcional:
+  `delete from public.deleted_rows where deleted_at < now() - interval '1 year';`
+
+## Pendiente
+
+- **Por comprobar en vivo** (aquí no hay acceso): el correo de contraseña
+  olvidada y el atajo de iOS con los enlaces `?add=`.
+- **Límite diario de lecturas con IA**: el único tope duro es el límite de gasto
+  del workspace de Anthropic.
+- **Versiones mayores** por decidir: Vite 8, Vitest 5, TypeScript 7, Electron
+  45, electron-vite 6, vite-plugin-pwa 2 y @vitejs/plugin-react 6. Los avisos
+  que quedan en `npm audit` son de herramientas de desarrollo y salen con
+  Vitest 5; lo que se publica no tiene ninguno.
+- **Escritorio**: `isOurs()` en `src/main` acepta cualquier `file://`.
+- **Cambiar de cuenta en un dispositivo** cuya sesión caducó deja la copia local
+  de la primera hasta que esa cuenta cierre sesión allí.
+
+## Mapa de archivos
 
 ```
 src/shared/types.ts                 Bet, BetInput, Settings, OddsFormat, BankrollMove, MoveInput, Expense, ExpenseCard, ExpenseBudget
@@ -1586,6 +636,10 @@ src/renderer/src/lib/
                                         y tarjeta); la revisión de lo leído por la IA
   cardMatch.ts  tarjeta por últimos 4 dígitos o nombre
   expenseCsv.ts CSV de gastos
+  restoreExpenses.ts                    restaurar gastos, tarjetas y presupuestos de una copia, y su Deshacer
+  appUpdate.ts, lazyPart.ts             pasar a la versión nueva sin molestar; partes que se cargan aparte
+  today.ts, intent.ts, download.ts      el día de hoy con la app abierta; enlaces ?add=; guardar un archivo
+  batchStatus.ts                        cómo va una importación, una restauración o su Deshacer
   repeat.ts     gastos que se repiten cada mes: cuándo toca una plantilla, su fecha, la marca, la hoja rellena
   scanImage.ts, scanImageDom.ts         la imagen a escanear: tamaño, tipo, JPEG
 src/renderer/src/demo/
@@ -1611,6 +665,8 @@ src/renderer/src/data/
   fxRates.ts                              tasas de cambio: la petición, la caché del dispositivo, qué se usa sin conexión
   extract.ts                              llamada a la Edge Function extract-expenses
   migration010.ts, repeatLater.ts         si la base tiene la 010 (y se recuerda); «Ahora no» de este mes
+  confirmed.ts, operations.ts, oneAtATime.ts  confirmaciones entre pestañas; operaciones durables; turnos de envío
+  casinoBalance.ts                        último balance de cada sitio, en este dispositivo
 src/renderer/src/lib/betForm.ts     los problemas de cada casilla, en palabras; rechazos
 src/renderer/src/lib/importPlan.ts  revisión de una importación: duplicados, huella del archivo
 src/renderer/src/lib/backup.ts      copia completa: formato, validación, plan de restauración
@@ -1626,13 +682,13 @@ src/renderer/src/components/
   HistoryTable (selección + barra masiva), DayModal (cuota de cierre),
   Breakdown (seis pestañas), HeroStats (tarjetas CLV y Bankroll), Toast (acción),
   BankrollDialog, StakeNote, BalanceChart (vista Bankroll), DemoBanner,
-  ViewTabs (Apuestas | Gastos), Paged
+  ViewTabs (Apuestas | Gastos), Paged, LoadBoundary, useDialog (foco y Escape de los diálogos)
 src/renderer/src/components/expenses/
   ExpensesView, SpendSummary, SpendChart(+Inner), BudgetsPanel, CategoryBreakdown,
   ExpenseList, ExpenseSheet, ScanPanel, ScanReview, ExpenseSettings, CardsEditor,
-  BudgetEditor, CurrencyPicker, useDialog, useRates (las tasas que pide una hoja o una revisión), fxText,
+  BudgetEditor, CurrencyPicker, useRates (las tasas que pide una hoja o una revisión), fxText,
   CategoryIcon (los once iconos de categoría), RepeatsDue («Se repiten este mes»)
-e2e/*.spec.ts                       348 comprobaciones (mobile.spec.ts: el móvil;
+e2e/*.spec.ts                       381 comprobaciones (mobile.spec.ts: el móvil;
                                     setup.spec.ts y login.spec.ts: el .env y el inicio de sesión;
                                     resilience.spec.ts: pestañas, almacenamiento, fallos del servidor,
                                     importación cortada, lecturas tardías, paginación, ajustes en vuelo;
@@ -1646,6 +702,7 @@ scripts/check-rates.mjs             `npm run check:rates`: el servicio de tasas 
 supabase/functions/extract-expenses/ la Edge Function de la lectura con IA (index.ts, deno.json)
 supabase/config.toml                ajustes de la CLI: sin la comprobación JWT de la pasarela para esa función
 docs/expenses-2026-11.md            los gastos: decisiones, datos, sincronización, IA, pruebas, pendientes
+docs/design-2026-11.md              el diseño: tokens, tintas, tipografía, movimiento
 docs/casino-2026-11.md              las jugadas de casino en Apuestas: datos, qué se comprobó, decisiones
 supabase/tests/                     el esquema contra un Postgres real
 ```

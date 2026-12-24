@@ -29,6 +29,8 @@ export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
   retries: process.env.CI ? 1 : 0,
+  // A forgotten test.only would leave CI green with one test run.
+  forbidOnly: Boolean(process.env.CI),
   fullyParallel: true,
   reporter: process.env.CI ? 'github' : 'list',
   use: {

@@ -69,15 +69,12 @@ test('Bets is the default and Expenses is remembered; the top bar keeps only the
   await expect(page.locator('.history-card')).toHaveCount(0)
   const bar = page.locator('.topbar-actions')
   await expect(bar.locator('button:visible')).toHaveCount(1)
-  await expect(page.locator('.add-expense-btn')).toHaveCount(0)
-  await expect(page.locator('.add-bet-btn')).toHaveCount(0)
   // The + button speaks for this view.
   const fab = page.locator('.fab')
   await expect(fab).toHaveAttribute('aria-label', 'Add expense')
   await expect(fab).toHaveAttribute('title', 'Add an expense (T): type it, or scan a receipt.')
   // The view's bar: the month, its currency and the arrows; no Scan receipt or Expense settings there any more.
   await expect(page.locator('.exp-bar button')).toHaveCount(2)
-  await expect(page.locator('.exp-scan-open, .exp-manage-btn')).toHaveCount(0)
 
   // T from the page (nothing focused): the expense sheet; Escape hands focus to the + button.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())

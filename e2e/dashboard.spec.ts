@@ -98,7 +98,7 @@ test.describe('the dashboard', () => {
   test('one way to add a bet: the + button, on a computer as on a phone, opens the quick add', async ({ page }) => {
     await boot(page)
     // No Add bet in the header any more: the + at the bottom right is the one add button.
-    await expect(page.locator('.add-bet-btn')).toHaveCount(0)
+    await expect(page.locator('.topbar-actions button:visible')).toHaveCount(1)
     const fab = page.locator('.fab')
     await expect(fab).toBeVisible()
     await expect(fab).toHaveAttribute('aria-label', 'Add bet')

@@ -14,11 +14,6 @@ Y en las respuestas que siguieron: la moneda se elige dentro de la app, y los
 presupuestos son a la vez un total al mes, uno por tarjeta y uno por
 categoría.
 
-Se hizo en cinco etapas en la rama `claude/adoring-franklin-dgfuo6`: (1) SQL,
-sincronización y moneda; (2) lógica, módulo compartido de la IA, Edge Function
-y servidor falso; (3) la interfaz; (4) la copia, el CSV y la documentación;
-(5) las pruebas e2e que faltaban y la validación completa.
-
 ## Qué hace
 
 - **Una pestaña Gastos** al lado de Apuestas, bajo la cabecera (un
@@ -78,8 +73,8 @@ y servidor falso; (3) la interfaz; (4) la copia, el CSV y la documentación;
 - **CSV de gastos** desde la lista (todas las columnas, con las guardas de
   fórmula del CSV de apuestas; lo pagado en otra moneda, su código y la tasa
   van en tres columnas al final). El CSV de apuestas no cambia.
-- **Copia completa**: incluye los gastos, tarjetas, presupuestos y la moneda;
-  esta versión aún no los restaura (ver «Copia»).
+- **Copia completa**: incluye los gastos, tarjetas, presupuestos y la moneda, y
+  los restaura (ver «Copia»).
 - Todo en inglés y español (`i18n.test` exige que estén las mismas claves).
 
 ## Modelo de datos (migración 008)
@@ -232,8 +227,9 @@ la tasa guardada de tal día si no hay conexión).
   y `fxRate`; un reembolso es negativo en los dos importes. Volver a la
   moneda principal borra el original.
 - Cambiar la moneda principal en los ajustes sigue sin convertir nada. Un
-  gasto cuyo original está en la que ahora es la principal se muestra y se
-  edita por su importe.
+  gasto pagado en la que ahora es la principal cuenta por lo que se pagó en
+  ella (`inMain`: 20.00 CAD, no los 14.25 USD en que se convirtió), y editarlo
+  sin tocar el importe conserva la conversión de entonces (`keepOriginal`).
 
 **Listas e importes.** Los importes van en la moneda principal, escrita con
 su símbolo estrecho (`currencyDisplay: 'narrowSymbol'`: `$` para el dólar
@@ -364,7 +360,7 @@ módulo de tasas, el script o el propio workflow), **fuera del CI principal**,
 que no debe depender de un tercero.
 
 **Qué migraciones tengo.** `supabase/check_migrations.sql` es una consulta de
-solo lectura para el editor SQL: lista de la 002 a la 009 con «yes» o «NO».
+solo lectura para el editor SQL: lista de la 002 a la 010 con «yes» o «NO».
 `run.sh` la prueba tras cada migración.
 
 ## Pulido de noviembre
@@ -631,25 +627,6 @@ sincronización. Lo que cambió en Gastos:
 - `App.tsx` calcula `monthSpend` una vez (`useMemo`) y se lo pasa a la vista
   y a los Ajustes de gastos, que antes lo recalculaban en cada render.
 
-### Pruebas
-
-- Unitarias: `spend.test.ts` (`pace` con filas: el 2 de noviembre, un
-  reembolso fechado por delante, un mes pasado, uno futuro, céntimos;
-  `monthOrder`; `categoryShares` con el reembolso parcial; `budgetLines` con
-  la tarjeta archivada; `cardBudget`, `cardLines`, `cardInk`, `levelClass`) y
-  `currency.test.ts` (el tramo M). **Expectativas que cambiaron**: `pace`
-  recibe filas en vez del total, y las dos cuotas de `categoryShares` son de
-  50 (los netos positivos), no de 55 (lo gastado).
-- e2e: `e2e/expenses-summary.spec.ts` (8): la media y la proyección en el mes
-  en curso, en uno pasado y en uno futuro, en en y es, con la cifra del
-  `title`; sin conexión sin haber cargado (ni un «$» en la vista); la primera
-  carga («—», la frase una vez en la franja, y la tarjeta de primeros pasos
-  al terminar vacía);
-  «+n más» en el ordenador y a 390 px en español; sin presupuestos y
-  «Ponerlo», luego las dos líneas de un presupuesto cerca y pasado; la franja
-  en dos columnas a 390 y 320 px, sin nada de lado y cada cifra en su línea.
-  Ninguna e2e anterior cambió.
-
 ## Gastos que se repiten cada mes (migración 010)
 
 Petición del dueño: que las suscripciones (Netflix, Spotify) y el alquiler
@@ -753,25 +730,6 @@ total pasa de 1.500 a 1.600 y el de la Visa de 1.000 a 1.100: a fin de mes
 los dos pasaban del 80 % y salían en ámbar junto al de suscripciones (la e2e
 de la demo fallaba en los últimos días de cada mes); ahora solo destacan los dos
 que se quería enseñar, y `sample.test.ts` lo comprueba los 400 días.
-
-**Pruebas.** Unitarias: `repeat.test.ts` (la regla: 31 → 30 y 28/29, la
-plantilla de este mes no toca, una repetición de este mes tampoco, antes de
-su día tampoco, una serie parada tampoco, una repetición borrada vuelve a
-tocar, el orden; la marca; la hoja rellena, en otra moneda y con tarjeta
-archivada), `migration010.test.ts` (la pregunta y sus respuestas, lo que se
-recuerda, «Ahora no» por mes y usuario y con el almacenamiento fallando),
-casos en `rowTable` (con y sin la 010: qué se envía y qué se lee),
-`rowStorage` (caché, cola y Deshacer), `validate`, `backup` (ida y vuelta,
-copia de antes), `fakeSupabase` (la base sin y con la 010) y `sample`. e2e:
-`e2e/expenses-repeat.spec.ts` (5), con el reloj del navegador fijo
-(`page.clock`): marcar un gasto → al mes siguiente, desde su día, la tarjeta →
-Añadir abre la hoja rellena → la repetición lleva la marca y la tarjeta se
-va → editarla y desmarcar para la serie; Dejar de repetir + Deshacer; Ahora
-no (sin escribir nada, también tras recargar) y el mes siguiente vuelven;
-una plantilla en USD pide la tasa del nuevo día al `fx` del harness; el
-backend `'behind-010'`: sin casilla, la línea discreta, nada enviado con las
-columnas y todo lo demás sincroniza, y al «correr» la 010 aparece la
-casilla; y en español a 320 px.
 
 ## Sincronización
 
@@ -905,7 +863,7 @@ intento se cobra a su precio (queda en el registro como `fallback: true`). No
 se usa caché de prompt: solo compensa con varios escaneos en 5 minutos; medir
 antes de activarla.
 
-**Demo y pruebas.** `demo/fakeSupabase.ts` implementa `functions.invoke`
+**En la demo**, `demo/fakeSupabase.ts` implementa `functions.invoke`
 sin red: valida la petición con el mismo módulo y contesta dos filas de
 ejemplo, o lo que digan `e2e:ai-rows`, `e2e:ai-fail`, `e2e:ai-hold` y
 `e2e:ai-ignore-abort`, y anota `ai-calls`, `ai-answered` y `ai-last` (solo los
@@ -920,17 +878,24 @@ ningún otro sitio).
   `repeats` y `repeatOf` de la 010).
   Una copia de antes sigue valiendo (sin moneda no se toca la moneda) y una
   app de antes ignora lo nuevo.
-- `readBackup` los lee y los cuenta: una lista que falta o no es una lista
-  cuenta como ausente (nunca «copia dañada»: no puede impedir restaurar las
-  apuestas); una entrada que no pasa las validaciones se descarta sin más.
-  La moneda se acepta si es un código ISO (en mayúsculas); otra cosa es
-  «ajustes sin sentido», como los demás ajustes.
-- La revisión de una restauración dice «Esta copia también contiene N
-  gastos, N tarjetas y N presupuestos. Esta versión aún no puede
-  restaurarlos» y nunca los cuenta como restaurados. La moneda de la copia se
-  ofrece con los demás ajustes solo con `has008`.
+- `readBackup` los lee: una lista que falta o no es una lista cuenta como
+  ausente (nunca «copia dañada»: no puede impedir restaurar las apuestas), y
+  una entrada que no pasa las validaciones se deja fuera y se enseña, como una
+  apuesta mala. La moneda se acepta si es un código ISO.
+- **Restaurar solo añade** (`lib/restoreExpenses.ts`). De esta cuenta, cada fila
+  con su id: lo que ya está se queda como está, y el mismo archivo dos veces no
+  añade nada. De otra, ids nuevos: una tarjeta con el mismo nombre, dígitos y
+  tipo es la de aquí; un gasto igual se da por ya apuntado; las series y los
+  presupuestos de tarjeta apuntan a lo nuevo. Un presupuesto solo entra si no
+  hay otro para lo mismo.
+- Si el servidor ya tiene una fila que este dispositivo aún no conoce, se queda
+  como está allí (`keep` en el alta). Deshacer quita solo lo que la restauración
+  añadió y nadie ha cambiado, y deja una tarjeta que un gasto posterior usa.
+- Espera a que gastos, tarjetas y presupuestos hayan cargado, y a la 010 si la
+  copia trae gastos que se repiten: sin su serie no se podrían arreglar luego.
+  Los importes no se convierten; si la moneda de la copia es otra, se dice.
 - «Descargar copia» espera a que carguen gastos, tarjetas y presupuestos (y
-  movimientos y ajustes); «Restaurar» solo a movimientos y ajustes, así que
+  apuestas, movimientos y ajustes); «Restaurar» no espera a los gastos, así que
   un dispositivo que nunca cargó los gastos puede restaurar apuestas.
 - El CSV de gastos (`date, amount, currency, card, card_last4, merchant,
   category, note, source, original_amount, original_currency, fx_rate`; BOM,
@@ -968,102 +933,11 @@ reabrieron; las que más pesan:
 - **IA en una Edge Function con la clave en sus secretos y lista de
   permitidos**; el build rechaza una clave de Anthropic en el `.env`.
 - **La tarjeta la decide el cliente**: al modelo solo van pistas.
-- **La copia guarda los gastos pero aún no los restaura**: restaurarlos pide
-  decidir cómo mezclar tarjetas y presupuestos de otra cuenta; mientras, no
-  se pierde nada.
 - **`deno.json` con `"lock": false`**: sin eso cada `deno check` escribe un
   `deno.lock` en el repositorio. Las dependencias directas van fijadas en el
-  import; versionar el lock (que fija las transitivas con su hash) tiene
-  sentido cuando haya un `deno check` en CI que lo mantenga.
+  import, y el CI pasa `deno check` en cada PR.
 - **Versión del SDK** (`@anthropic-ai/sdk@1.8.0`): la más nueva con al menos
   7 días al escribirla; al moverla, la misma regla y otro `deno check`.
-
-## Pruebas
-
-- **Unitarias** (vitest): `rowStorage`, `rowTable`, `rowOps`, `useRowSync`
-  (con `describe.each` sobre las tres tablas), `stableId`, `categories`,
-  `currency`, `spend`, `cardMatch`, `expenseReview`, `expenseCsv`,
-  `scanImage`, `expenseForm`, `view`, `extract`, `expenseExtraction` (con una
-  guarda que impide imports y globales de un entorno concreto en el módulo
-  compartido), `backup` (listas opcionales, moneda, `currencyWritable`) y los
-  cambios que forzaron en `errors`, `drain`, `offline`, `store`, `settings`,
-  `validate`, `supabaseEnv`, `timeoutFetch`, `demo` y `fakeSupabase`. Con las
-  otras monedas: `fx` (URL, lectura de la respuesta, conversión, caché; con
-  una guarda de que el módulo no importa nada), `fxRates` (con un `fetch` de
-  mentira: caché, sin conexión, 4xx, plazo, cancelación, nunca lanza),
-  `expenseFx` (las dos casillas y lo que se guarda), y los casos nuevos de
-  `validate`, `rowTable`, `rowStorage`, `errors`, `fakeSupabase`, `backup`,
-  `expenseCsv`, `currency`, `expenseForm`, `expenseReview`, `expenseLast`,
-  `useRowSync` y `store`. Con el pulido: `spend` (`vsLastMonth`,
-  `comparisonChange`, `merchantLast`), `expenseForm` (`followMerchant`),
-  `demo` (`demoHasData`) y `sample` (las filas del ejemplo pasan por
-  `normalizeInput`, `normalizeExpense`, `normalizeCard` y `normalizeBudget`
-  sin cambiar; ids únicos; nada en el futuro; presupuestos cerca y pasado
-  los 400 días que recorre). Con la moneda de cada gasto:
-  `expenseExtraction` (el esquema: los nulos con `anyOf`, nunca una lista de
-  tipos, la base como enum, el orden de los campos; el prompt nombra cada
-  campo y dice sus reglas; el validador fila a fila, lo cobrado, la moneda
-  de arriba, una respuesta de una función anterior y que leer dos veces da
-  lo mismo), `expenseExtraction.compat` (la app anterior con la función
-  nueva), `expenseFx` (`chargedFx`, lo cobrado en `fxView`) y
-  `expenseReview` (`merchantMemory`, `rowCurrency`, filas con lo cobrado,
-  tasas por moneda y fecha, «Moneda supuesta» solo donde importa, cambiar la
-  moneda de una fila o de todas). Con «Tocar una tarjeta o una categoría»:
-  `spend` (`drillFilter`, `listSummary`, `wholeMonthPoints`,
-  `chartDayHasTip` y la línea que enseña cada presupuesto). Con el pulido
-  2.0: `spend` (`pace` con filas, `monthOrder`, `categoryShares` que suma
-  100 %, `budgetLines` sin tarjetas archivadas, `cardBudget`, `cardLines`,
-  `cardInk`, `levelClass`) y `currency` (el tramo M).
-- **SQL**: `checks.sql` secciones 11 (008) y 12 (009) en las variantes A, B y
-  C de `run.sh`, que además prueba `check_migrations.sql` tras cada
-  migración.
-- **e2e** (Playwright, sin red): `expenses.spec.ts` (12 pruebas: pestañas y
-  teclado; alta, edición y borrado sin conexión con Deshacer; sincronización y
-  cierre de sesión con una escritura en vuelo; tarjetas; presupuestos;
-  moneda; gráfico; escaneo con tarjeta reconocida, duplicado desmarcado,
-  reembolso y Deshacer, sin que la imagen quede guardada; fallos de la IA y
-  sin conexión; cancelar a media lectura aunque la respuesta llegue después;
-  antes de la 008; la revisión a 320 px en es y en), `expenses-sync.spec.ts`
-  (3), y añadidos en `mobile.spec.ts` (la vista en un mes pasado y sus dos
-  diálogos a 320 y 390 px, en es y en, sin desbordar; ningún campo por debajo
-  de 16 px), `demo.spec.ts` (escaneo de ejemplo; «Empezar de cero» vacía los
-  gastos) y `backup.spec.ts` (la copia lleva gastos, tarjetas, presupuestos y
-  moneda; la moneda solo se ofrece con la 008 probada). Con las otras
-  monedas, `expenses-fx.spec.ts` (7: un gasto en USD con CAD de principal, de
-  la hoja al servidor, la lista y el CSV, y su edición sin pedir nada; sin
-  tasa no se guarda, y sin conexión convierte la última tasa guardada; un
-  servicio lento no bloquea nada; antes de la 009; la revisión en USD con
-  duplicado por lo pagado; la revisión sin tasas y la tasa para todas; la
-  hoja y la revisión a 320 px en español). El servicio de tasas lo contesta
-  el harness, y una petición a él que una prueba no haya pedido la hace
-  fallar. Con el pulido, tres más en `expenses.spec.ts` (cada categoría con
-  su icono donde se nombra, oculto al lector y en tinta neutra, también en
-  el móvil; la comparación con el mes anterior, sin color, en es y en, y
-  ausente sin mes anterior; el comercio que trae categoría y tarjeta, lo que
-  el usuario elige y la edición, que no cambia) y cuatro en `demo.spec.ts`
-  (cargar el ejemplo en una demo vacía y volver a la misma vista, con sus
-  presupuestos, sus USD y sus apuestas; preguntar antes si hay datos; en
-  español; y que los scripts del build real no llevan el ejemplo). Con la
-  moneda de cada gasto, `expenses-currency.spec.ts` (5: una lista de Wallet
-  con filas en CAD y en USD, solo las USD convertidas y pedidas; un `$` a
-  secas en un comercio pagado antes en USD, y otro sin historial marcado
-  «Moneda supuesta» en tinta neutra; lo cobrado en CAD como importe, sin
-  pedir ninguna tasa; cambiar la moneda de una fila; «Moneda de todas las
-  filas» a EUR y de vuelta a CAD). Las pruebas de escaneo de antes no
-  cambian: la lectura de mentira contesta como una función anterior (sin
-  moneda por fila), así que también prueban esa compatibilidad. Con «Tocar
-  una tarjeta o una categoría», `expenses-drill.spec.ts` (5: cada tipo de
-  línea enseña solo sus gastos, con la ficha, las casillas y el resumen de
-  acuerdo, la lista arriba y el foco en su título, y «Ver todo» y la × lo
-  deshacen; Intro y Espacio, y al instante con «reducir movimiento»; en
-  español a 390 px con 44 px para el dedo; y el gráfico, con la fecha fija,
-  sin tooltip ni cursor en un día que no ha llegado, con el ratón y con el
-  dedo, sin anillo tras un toque y con el del teclado). Con el pulido 2.0,
-  `expenses-summary.spec.ts` (8; ver «Pulido 2.0»).
-- **La función**: `deno check` (Deno 2.9.6) pasó en la etapa 2 contra los
-  tipos reales del SDK y de supabase-js, y otra vez con la moneda de cada
-  gasto. Nunca se ha llamado a Anthropic ni a un proyecto de Supabase real:
-  el prompt nuevo solo está comprobado por los tests y leyéndolo.
 
 ## Despliegue
 
@@ -1080,36 +954,14 @@ test falla mientras difieran.
 
 ## Pendiente
 
-- **Restaurar gastos, tarjetas y presupuestos** desde una copia (el formato
-  ya los guarda): decidir ids de otra cuenta y presupuestos con id por
-  usuario.
-- **Endurecer `isOurs` en Electron**: un archivo soltado fuera de la hoja aún
-  puede hacer navegar la ventana (pasaba ya antes).
-- **Un job de CI** con `denoland/setup-deno` que ejecute el `deno check` de
-  la función (y entonces decidir si se versiona `deno.lock`).
-- **Una cuota diaria duradera por usuario** para la IA: necesitaría una
-  tabla y una función en la base, es decir, una migración y una decisión
-  nuevas. Hoy el tope de verdad es el límite de gasto del workspace de
-  Anthropic, más la lista de permitidos.
-- Probar en vivo, contra el proyecto real: la 008, el despliegue de la
-  función y una lectura de verdad (latencia de 10 a 60 s; el límite de tiempo
-  de las Edge Functions del plan tiene que pasar de ~110 s).
-- **El servicio de tasas, en vivo**: desde aquí no se puede llegar a
-  `api.frankfurter.dev`, así que su contrato solo está comprobado contra lo
-  documentado. Ejecutar `npm run check:rates` (o el workflow «Rates
-  contract») desde una máquina con internet antes de darlo por bueno, y la
-  009 en el proyecto real.
-- **La 010 en el proyecto real**: no se ha aplicado desde aquí. Hasta que
-  corra, la casilla «Se repite cada mes» no sale.
-- **Meses de una serie que no se añadieron**: solo se ofrece el mes en curso,
-  a propósito (rellenar hacia atrás sería otra decisión).
-- **Dos dispositivos añadiendo la misma repetición a la vez** (los dos sin
-  conexión): cada uno guardaría la suya y habría dos. Muy poco probable con
-  «Añadir» confirmado a mano; un id fijo por plantilla y mes lo evitaría.
-- **Monedas sin tasa publicada** (COP, ARS, CLP, PEN…): hoy se escribe la
-  tasa o el importe a mano. Otra fuente de tasas sería otra decisión (clave,
-  coste, privacidad).
-- **Gastos guardados antes sin convertir**: un cargo en USD apuntado como si
-  fuera CAD sigue como estaba; se corrige editándolo (elegir USD y guardar).
-  La revisión del escaneo no lo marca como duplicado de la misma compra
-  leída ahora en USD, porque es otro importe en otra moneda.
+- **Una cuota diaria duradera por usuario** para la IA: necesitaría una tabla y
+  una función en la base. Hoy el tope de verdad es el límite de gasto del
+  workspace de Anthropic, más la lista de permitidos.
+- **Un gasto del día 29, 30 o 31 que se repite** solo se ofrece el último día de
+  un mes más corto, y un mes que se pasa no se rellena después.
+- **Monedas sin tasa publicada** (COP, ARS, CLP, PEN…): se escribe la tasa o el
+  importe a mano.
+- **Gastos de antes de cambiar la moneda principal**, sin original: son un número
+  de la que sea hoy la principal. Uno en USD apuntado como si fuera CAD se
+  corrige editándolo (elegir USD y guardar); la revisión del escaneo no lo marca
+  como duplicado de la misma compra leída en USD.

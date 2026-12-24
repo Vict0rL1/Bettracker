@@ -444,6 +444,8 @@ test('saving an occurrence without touching its box leaves the series as it is n
   await expect(sheet).toHaveCount(0)
   // The amount changed; the template's flag was not written back to "repeats".
   await expect.poll(async () => (await server(page)).find((r) => r.id === occ)?.amount).toBe(16.49)
+  // Once everything it sent has gone, not while a second write may still be on its way.
+  await expect(page.locator('.sync-badge')).toHaveText('Synced')
   expect((await server(page)).find((r) => r.id === NETFLIX)?.repeats).toBe(false)
 })
 
